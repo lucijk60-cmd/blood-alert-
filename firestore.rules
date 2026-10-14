@@ -1,0 +1,111 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global helper primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // Validation helper for UserProfile
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+             data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+             data.bloodGroup is string && data.bloodGroup in ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'] &&
+             data.isAvailableDonor is bool &&
+             (!('phone' in data) || data.phone == null || (data.phone is string && data.phone.size() <= 30)) &&
+             (!('latitude' in data) || data.latitude == null || data.latitude is number) &&
+             (!('longitude' in data) || data.longitude == null || data.longitude is number) &&
+             (!('hasLocation' in data) || data.hasLocation == null || data.hasLocation is bool) &&
+             (!('locationName' in data) || data.locationName == null || (data.locationName is string && data.locationName.size() <= 100)) &&
+             (!('notificationsEnabled' in data) || data.notificationsEnabled == null || data.notificationsEnabled is bool);
+    }
+
+    // Validation helper for BloodRequest
+    function isValidBloodRequest(data) {
+      return data.requestId is string && data.requestId.size() <= 128 &&
+             data.userId is string && data.userId.size() <= 128 &&
+             data.patientName is string && data.patientName.size() > 0 && data.patientName.size() <= 100 &&
+             data.bloodGroup is string && data.bloodGroup in ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'] &&
+             data.bagsCount is int && data.bagsCount >= 1 && data.bagsCount <= 20 &&
+             data.whatsappNumber is string && data.whatsappNumber.size() >= 8 && data.whatsappNumber.size() <= 30 &&
+             data.status is string && data.status in ['ACTIVE', 'FULFILLED', 'CANCELLED'] &&
+             (!('reason' in data) || data.reason == null || (data.reason is string && data.reason.size() <= 300)) &&
+             (!('latitude' in data) || data.latitude == null || data.latitude is number) &&
+             (!('longitude' in data) || data.longitude == null || data.longitude is number) &&
+             (!('locationName' in data) || data.locationName == null || (data.locationName is string && data.locationName.size() <= 100));
+    }
+
+    // User profile collection
+    match /users/{userId} {
+      allow get, list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       request.auth.uid == userId &&
+                       incoming().userId == userId &&
+                       isValidId(userId) &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidUserProfile(incoming()) &&
+                       (!('updatedAt' in incoming()) || (incoming().updatedAt is timestamp && incoming().updatedAt <= request.time));
+
+      allow delete: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Emergency blood requests collection
+    match /requests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId);
+
+      allow list: if isSignedIn() && (
+        resource.data.status == 'ACTIVE' ||
+        resource.data.userId == request.auth.uid
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().requestId == requestId &&
+                       incoming().status == 'ACTIVE' &&
+                       incoming().createdAt is timestamp &&
+                       incoming().createdAt <= request.time &&
+                       isValidBloodRequest(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().requestId == existing().requestId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidBloodRequest(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+                       (!('updatedAt' in incoming()) || (incoming().updatedAt is timestamp && incoming().updatedAt <= request.time));
+
+      allow delete: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       existing().userId == request.auth.uid;
+    }
+  }
+}

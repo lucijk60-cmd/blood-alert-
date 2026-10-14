@@ -1,0 +1,109 @@
+package com.example.util
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.example.MainActivity
+import com.example.R
+import com.example.data.model.BloodRequest
+import java.net.URLEncoder
+
+object EmergencyNotificationHelper {
+    const val CHANNEL_ID = "blood_emergency_alerts_channel"
+    private const val CHANNEL_NAME = "জরুরি রক্তের অ্যালার্ট"
+    private const val CHANNEL_DESC = "৩০ কিলোমিটার এলাকার মধ্যে জরুরি রক্তের প্রয়োজন হলে তাৎক্ষণিক নোটিফিকেশন।"
+
+    fun createNotificationChannel(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val importance = NotificationManager.IMPORTANCE_HIGH
+            val channel = NotificationChannel(CHANNEL_ID, CHANNEL_NAME, importance).apply {
+                description = CHANNEL_DESC
+                enableLights(true)
+                enableVibration(true)
+            }
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    fun sendEmergencyAlertNotification(
+        context: Context,
+        request: BloodRequest,
+        distanceKm: Double? = null
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(
+                    context,
+                    android.Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                return
+            }
+        }
+
+        val distanceInfo = if (distanceKm != null) " (${GeoUtils.formatDistanceBengali(distanceKm)} দূরে)" else ""
+        val bagsText = GeoUtils.toBengaliNumber(request.bagsCount)
+        val title = "জরুরি রক্তের প্রয়োজন! [${request.bloodGroup}]"
+        val contentText = "${request.patientName} এর জন্য $bagsText ব্যাগ ${request.bloodGroup} রক্ত প্রয়োজন$distanceInfo।"
+
+        // Main Tap Intent: opens app
+        val openAppIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openAppPendingIntent = PendingIntent.getActivity(
+            context,
+            request.requestId.hashCode(),
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        // Action Intent: Open WhatsApp
+        val cleanedNumber = WhatsAppHelper.cleanPhoneNumber(request.whatsappNumber)
+        val waMessage = "আসসালামু আলাইকুম, আমি 'ব্লাড ডোনার অ্যালার্ট' অ্যাপে ${request.patientName} এর জন্য ${request.bloodGroup} রক্তের জরুরি আবেদন দেখেছি।"
+        val encodedMessage = URLEncoder.encode(waMessage, "UTF-8")
+        val waUri = Uri.parse("https://wa.me/$cleanedNumber?text=$encodedMessage")
+        val waIntent = Intent(Intent.ACTION_VIEW, waUri)
+        val waPendingIntent = PendingIntent.getActivity(
+            context,
+            request.requestId.hashCode() + 1,
+            waIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_notify_more)
+            .setContentTitle(title)
+            .setContentText(contentText)
+            .setStyle(
+                NotificationCompat.BigTextStyle()
+                    .bigText("$contentText\n${request.reason?.takeIf { it.isNotBlank() }?.let { "কারণ: $it\n" } ?: ""}যোগাযোগ: ${request.whatsappNumber}")
+            )
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setContentIntent(openAppPendingIntent)
+            .setAutoCancel(true)
+            .addAction(
+                android.R.drawable.ic_menu_send,
+                "WhatsApp-এ যোগাযোগ",
+                waPendingIntent
+            )
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context).notify(
+                request.requestId.hashCode(),
+                notification
+            )
+        } catch (e: SecurityException) {
+            // Missing permission on runtime
+        }
+    }
+}
