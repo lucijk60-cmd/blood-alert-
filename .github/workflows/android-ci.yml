@@ -61,7 +61,9 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run Unit Tests
-        run: ./gradlew testDebugUnitTest --stacktrace
+        env:
+          GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.jvmargs=-Xmx3072m"
+        run: ./gradlew testDebugUnitTest --continue --stacktrace
 
       - name: Build Debug APK
         run: ./gradlew assembleDebug --stacktrace
