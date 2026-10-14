@@ -64,7 +64,12 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      isReturnDefaultValues = true
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
@@ -141,8 +146,10 @@ dependencies {
 }
 
 tasks.withType<Test> {
+  maxHeapSize = "1024m"
   testLogging {
-    events("passed", "failed", "skipped")
+    events("passed", "failed", "skipped", "standardOut", "standardError")
+    exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     showStandardStreams = true
   }
 }
