@@ -17,7 +17,6 @@ import com.example.data.model.BloodRequest
 import com.example.ui.alert.EmergencyAlertActivity
 import com.example.util.EmergencyNotificationHelper
 import com.example.util.EmergencySoundHelper
-import com.example.util.GeoUtils
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentChange
 import com.google.firebase.firestore.FirebaseFirestore
@@ -26,8 +25,9 @@ import com.google.firebase.firestore.ListenerRegistration
 class BloodAlertForegroundService : Service() {
 
     private var firestoreListener: ListenerRegistration? = null
-    private val PREFS_NAME = "blood_alert_service_prefs"
-    private val KEY_NOTIFIED_IDS = "notified_req_ids"
+
+    private val prefsName = "blood_alert_service_prefs"
+    private val keyNotifiedIds = "notified_req_ids"
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -36,9 +36,15 @@ class BloodAlertForegroundService : Service() {
         createServiceNotificationChannel()
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val notification = buildServiceNotification()
-        startForeground(SERVICE_NOTIFICATION_ID, notification)
+    override fun onStartCommand(
+        intent: Intent?,
+        flags: Int,
+        startId: Int
+    ): Int {
+        startForeground(
+            SERVICE_NOTIFICATION_ID,
+            buildServiceNotification()
+        )
 
         startFirestoreRealtimeListener()
 
@@ -52,29 +58,45 @@ class BloodAlertForegroundService : Service() {
                 "ব্লাড ডোনার অ্যালার্ট মনিটর",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "সার্বক্ষণিক জরুরি রক্তের আবেদন পর্যবেক্ষণ ও অ্যালার্ট সেবা।"
+                description =
+                    "জরুরি রক্তের আবেদন পর্যবেক্ষণ ও অ্যালার্ট সেবা।"
                 setShowBadge(false)
             }
-            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+            val manager =
+                getSystemService(Context.NOTIFICATION_SERVICE)
+                        as NotificationManager
+
             manager.createNotificationChannel(channel)
         }
     }
 
     private fun buildServiceNotification(): Notification {
-        val openAppIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        val openAppIntent = Intent(
+            this,
+            MainActivity::class.java
+        ).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
+
         val pendingIntent = PendingIntent.getActivity(
             this,
             0,
             openAppIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                    PendingIntent.FLAG_IMMUTABLE
         )
 
-        return NotificationCompat.Builder(this, SERVICE_CHANNEL_ID)
+        return NotificationCompat.Builder(
+            this,
+            SERVICE_CHANNEL_ID
+        )
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setContentTitle("ব্লাড ডোনার অ্যালার্ট সার্ভিস সক্রিয় 🩸")
-            .setContentText("জরুরি রক্তের অ্যালার্ট আসলে সরাসরি আপনার মোবাইলের স্ক্রিনে বাজবে।")
+            .setContentText(
+                "জরুরি রক্তের আবেদনের জন্য পর্যবেক্ষণ চলছে।"
+            )
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
             .setContentIntent(pendingIntent)
@@ -84,60 +106,129 @@ class BloodAlertForegroundService : Service() {
     private fun startFirestoreRealtimeListener() {
         if (firestoreListener != null) return
 
+        val currentUid =
+            FirebaseAuth.getInstance().currentUser?.uid
+
+        if (currentUid == null) {
+            Log.w(TAG, "ব্যবহারকারী লগইন করা নেই।")
+            stopSelf()
+            return
+        }
+
         try {
             val db = FirebaseFirestore.getInstance()
-            val currentUid = FirebaseAuth.getInstance().currentUser?.uid
 
-            // Listen to active emergency blood requests 24/7
             firestoreListener = db.collection("requests")
                 .whereEqualTo("status", "ACTIVE")
                 .addSnapshotListener { snapshots, error ->
+
                     if (error != null) {
-                        Log.w(TAG, "Firestore listener error in background service: ${error.message}")
+                        Log.e(
+                            TAG,
+                            "Firestore listener error",
+                            error
+                        )
                         return@addSnapshotListener
                     }
 
-                    if (snapshots != null) {
-                        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                        val notifiedIds = prefs.getStringSet(KEY_NOTIFIED_IDS, mutableSetOf())?.toMutableSet() ?: mutableSetOf()
+                    if (snapshots == null) return@addSnapshotListener
 
-                        for (dc in snapshots.documentChanges) {
-                            if (dc.type == DocumentChange.Type.ADDED || dc.type == DocumentChange.Type.MODIFIED) {
-                                val req = dc.document.toObject(BloodRequest::class.java).copy(requestId = dc.document.id)
+                    for (dc in snapshots.documentChanges) {
 
-                                // Don't notify own request or previously notified request
-                                if (req.requestId.isNotBlank() && !notifiedIds.contains(req.requestId)) {
-                                    if (currentUid == null || req.userId != currentUid) {
-                                        notifiedIds.add(req.requestId)
-                                        prefs.edit().putStringSet(KEY_NOTIFIED_IDS, notifiedIds).apply()
+                        // Only process newly added documents.
+                        // Existing documents and edits won't trigger
+                        // another emergency alarm.
+                        if (dc.type != DocumentChange.Type.ADDED) {
+                            continue
+                        }
 
-                                        Log.i(TAG, "New blood alert detected in background: ${req.bloodGroup} for ${req.patientName}")
+                        try {
+                            val req = dc.document
+                                .toObject(BloodRequest::class.java)
+                                .copy(requestId = dc.document.id)
 
-                                        // 1. Play Emergency Alarm Tone & Vibration
-                                        EmergencySoundHelper.playEmergencyAlarm(applicationContext)
+                            // Ignore invalid IDs and own requests.
+                            if (req.requestId.isBlank()) continue
+                            if (req.userId == currentUid) continue
 
-                                        // 2. Send Heads-Up & Full-Screen Intent Notification
-                                        EmergencyNotificationHelper.sendEmergencyAlertNotification(
-                                            context = applicationContext,
-                                            request = req,
-                                            distanceKm = null
-                                        )
-
-                                        // 3. Launch the full-screen alert dialog over any running app or lockscreen
-                                        EmergencyAlertActivity.launchAlert(
-                                            context = applicationContext,
-                                            request = req,
-                                            distanceKm = null
-                                        )
-                                    }
-                                }
+                            // Atomically reserve this ID locally
+                            // before displaying the alert.
+                            if (!markRequestAsNotified(req.requestId)) {
+                                continue
                             }
+
+                            Log.i(
+                                TAG,
+                                "New blood request: " +
+                                        "${req.bloodGroup} for " +
+                                        "${req.patientName}"
+                            )
+
+                            EmergencySoundHelper.playEmergencyAlarm(
+                                applicationContext
+                            )
+
+                            EmergencyNotificationHelper
+                                .sendEmergencyAlertNotification(
+                                    context = applicationContext,
+                                    request = req,
+                                    distanceKm = null
+                                )
+
+                            EmergencyAlertActivity.launchAlert(
+                                context = applicationContext,
+                                request = req,
+                                distanceKm = null
+                            )
+
+                        } catch (e: Exception) {
+                            Log.e(
+                                TAG,
+                                "Failed to process blood request",
+                                e
+                            )
                         }
                     }
                 }
+
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to start Firestore listener: ${e.message}")
+            Log.e(
+                TAG,
+                "Failed to start Firestore listener",
+                e
+            )
         }
+    }
+
+    @Synchronized
+    private fun markRequestAsNotified(
+        requestId: String
+    ): Boolean {
+        if (requestId.isBlank()) return false
+
+        val prefs = getSharedPreferences(
+            prefsName,
+            Context.MODE_PRIVATE
+        )
+
+        val ids = prefs.getStringSet(
+            keyNotifiedIds,
+            emptySet()
+        )?.toMutableSet() ?: mutableSetOf()
+
+        if (requestId in ids) return false
+
+        ids.add(requestId)
+
+        // Keep the most recent 500 IDs to avoid unlimited growth.
+        val limitedIds = ids.toList()
+            .takeLast(MAX_NOTIFIED_IDS)
+            .toSet()
+
+        // Commit synchronously before showing the alert.
+        return prefs.edit()
+            .putStringSet(keyNotifiedIds, limitedIds)
+            .commit()
     }
 
     override fun onDestroy() {
@@ -148,19 +239,33 @@ class BloodAlertForegroundService : Service() {
 
     companion object {
         private const val TAG = "BloodAlertService"
+
         private const val SERVICE_NOTIFICATION_ID = 9001
-        private const val SERVICE_CHANNEL_ID = "blood_alert_background_service_channel"
+
+        private const val SERVICE_CHANNEL_ID =
+            "blood_alert_background_service_channel"
+
+        private const val MAX_NOTIFIED_IDS = 500
 
         fun startService(context: Context) {
             try {
-                val intent = Intent(context, BloodAlertForegroundService::class.java)
+                val intent = Intent(
+                    context,
+                    BloodAlertForegroundService::class.java
+                )
+
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(intent)
                 } else {
                     context.startService(intent)
                 }
+
             } catch (e: Exception) {
-                Log.w(TAG, "Cannot start foreground service: ${e.message}")
+                Log.e(
+                    TAG,
+                    "Cannot start foreground service",
+                    e
+                )
             }
         }
     }
