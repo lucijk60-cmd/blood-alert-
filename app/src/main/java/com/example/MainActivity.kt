@@ -46,6 +46,8 @@ import androidx.core.content.ContextCompat
 import com.example.data.model.BloodRequest
 import com.example.data.model.UserProfile
 import com.example.data.repository.BloodAlertRepository
+import android.os.Build
+import com.example.ui.alert.EmergencyAlertPopupDialog
 import com.example.ui.auth.AuthScreen
 import com.example.ui.chat.DonorHealthChatScreen
 import com.example.ui.home.HomeScreen
@@ -63,6 +65,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         EmergencyNotificationHelper.createNotificationChannel(this)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        }
+
         enableEdgeToEdge()
 
         setContent {
@@ -103,6 +111,10 @@ fun MainApp() {
         // Navigation state: 0 = Home, 1 = Blood Request Form, 2 = Donor Health Chat
         var selectedTab by remember { mutableIntStateOf(0) }
         var showProfileDialog by remember { mutableStateOf(false) }
+
+        // Mobile Screen Emergency Alert Dialog state (like Screenshot_20261013-224331)
+        var activeEmergencyAlert by remember { mutableStateOf<BloodRequest?>(null) }
+        var alertDistanceKm by remember { mutableStateOf<Double?>(null) }
 
         // GPS coordinates
         var userLat by remember { mutableStateOf<Double?>(null) }
@@ -162,6 +174,8 @@ fun MainApp() {
                                         request = req,
                                         distanceKm = dist
                                     )
+                                    activeEmergencyAlert = req
+                                    alertDistanceKm = dist
                                 }
                             }
                         }
@@ -262,6 +276,28 @@ fun MainApp() {
                                     Manifest.permission.ACCESS_COARSE_LOCATION
                                 )
                             )
+                        },
+                        onTriggerTestAlert = {
+                            // Triggers realistic mobile screen alert (matching Screenshot_20261013-224331)
+                            val testAlert = BloodRequest(
+                                requestId = "test_alert_${System.currentTimeMillis()}",
+                                userId = "test_alert_system",
+                                patientName = "হাসান মাহমুদ (আইসিইউ রোগী)",
+                                bloodGroup = profile?.bloodGroup ?: "O+",
+                                bagsCount = 2L,
+                                locationName = "ঢাকা মেডিকেল কলেজ হাসপাতাল (জরুরি সার্জারি ব্লক)",
+                                latitude = (userLat ?: 23.726) + 0.015,
+                                longitude = (userLon ?: 90.397) + 0.015,
+                                whatsappNumber = "01700000000",
+                                reason = "জরুরি ওপেন হার্ট সার্জারি ও তীব্র রক্তক্ষরণ"
+                            )
+                            EmergencyNotificationHelper.sendEmergencyAlertNotification(
+                                context = context,
+                                request = testAlert,
+                                distanceKm = 2.4
+                            )
+                            activeEmergencyAlert = testAlert
+                            alertDistanceKm = 2.4
                         }
                     )
                     1 -> BloodRequestScreen(
@@ -287,6 +323,15 @@ fun MainApp() {
                         auth.signOut()
                     },
                     onDismiss = { showProfileDialog = false }
+                )
+            }
+
+            // Mobile Screen Emergency Alert Dialog Popup (matching Screenshot_20261013-224331)
+            activeEmergencyAlert?.let { alertReq ->
+                EmergencyAlertPopupDialog(
+                    request = alertReq,
+                    distanceKm = alertDistanceKm,
+                    onDismiss = { activeEmergencyAlert = null }
                 )
             }
         }

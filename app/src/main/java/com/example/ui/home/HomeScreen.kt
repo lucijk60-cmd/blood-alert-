@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -87,7 +88,8 @@ fun HomeScreen(
     repository: BloodAlertRepository,
     onNavigateToCreateRequest: () -> Unit,
     onOpenProfile: () -> Unit,
-    onEnableLocationClicked: () -> Unit
+    onEnableLocationClicked: () -> Unit,
+    onTriggerTestAlert: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -357,6 +359,90 @@ fun HomeScreen(
                                 Text("লোকেশন চালু", fontSize = 12.sp)
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // Emergency Screen Alert Demonstration & Test Card
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1F23)),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF374151))
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF3E2723)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = Color(0xFFFF5252),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "জরুরি মোবাইল স্ক্রিন অ্যালার্ট সিস্টেম",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "মোবাইলের স্ক্রিনে সরাসরি ফুল-স্ক্রিন পপআপ সতর্কতা",
+                                fontSize = 11.sp,
+                                color = Color(0xFF9CA3AF)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Text(
+                        text = "রক্তের জরুরি আবেদনের সময় আপনার ফোনের স্ক্রিনে সাইরেন, ভাইব্রেশন ও ফুল-স্ক্রিন পপআপ অ্যালার্ট আসবে। এখনই টেস্ট করতে বাটনে চাপুন:",
+                        fontSize = 12.sp,
+                        color = Color(0xFFD1D5DB),
+                        lineHeight = 17.sp
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Button(
+                        onClick = onTriggerTestAlert,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .testTag("test_emergency_alert_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.NotificationsActive,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = Color.White
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "🚨 টেস্ট স্ক্রিন অ্যালার্ট চালু করুন (পরীক্ষা)",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
                     }
                 }
             }

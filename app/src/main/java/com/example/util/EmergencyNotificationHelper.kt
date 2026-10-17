@@ -27,7 +27,10 @@ object EmergencyNotificationHelper {
             val channel = NotificationChannel(CHANNEL_ID, CHANNEL_NAME, importance).apply {
                 description = CHANNEL_DESC
                 enableLights(true)
+                lightColor = android.graphics.Color.RED
                 enableVibration(true)
+                vibrationPattern = longArrayOf(0, 500, 200, 500, 200, 800)
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
             }
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.createNotificationChannel(channel)
@@ -39,6 +42,9 @@ object EmergencyNotificationHelper {
         request: BloodRequest,
         distanceKm: Double? = null
     ) {
+        // Trigger emergency sound and vibration buzzer
+        EmergencySoundHelper.playEmergencyAlarm(context)
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(
                     context,
@@ -51,12 +57,13 @@ object EmergencyNotificationHelper {
 
         val distanceInfo = if (distanceKm != null) " (${GeoUtils.formatDistanceBengali(distanceKm)} দূরে)" else ""
         val bagsText = GeoUtils.toBengaliNumber(request.bagsCount)
-        val title = "জরুরি রক্তের প্রয়োজন! [${request.bloodGroup}]"
+        val title = "🚨 জরুরি সতর্কবার্তা! রক্তের প্রয়োজন [${request.bloodGroup}]"
         val contentText = "${request.patientName} এর জন্য $bagsText ব্যাগ ${request.bloodGroup} রক্ত প্রয়োজন$distanceInfo।"
 
-        // Main Tap Intent: opens app
+        // Main Tap Intent: opens app and pops full-screen alert
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra("EMERGENCY_ALERT_REQ_ID", request.requestId)
         }
         val openAppPendingIntent = PendingIntent.getActivity(
             context,
@@ -84,12 +91,15 @@ object EmergencyNotificationHelper {
             .setContentText(contentText)
             .setStyle(
                 NotificationCompat.BigTextStyle()
-                    .bigText("$contentText\n${request.reason?.takeIf { it.isNotBlank() }?.let { "কারণ: $it\n" } ?: ""}যোগাযোগ: ${request.whatsappNumber}")
+                    .bigText("$contentText\n${request.locationName?.takeIf { it.isNotBlank() }?.let { "স্থান/হাসপাতাল: $it\n" } ?: ""}${request.reason?.takeIf { it.isNotBlank() }?.let { "জরুরি কারণ: $it\n" } ?: ""}📞 যোগাযোগ: ${request.whatsappNumber}")
             )
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setFullScreenIntent(openAppPendingIntent, true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openAppPendingIntent)
             .setAutoCancel(true)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .addAction(
                 android.R.drawable.ic_menu_send,
                 "WhatsApp-এ যোগাযোগ",

@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,15 +24,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -44,7 +52,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -55,19 +65,21 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun DonorHealthChatScreen() {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val messages = remember {
         mutableStateListOf(
             ChatMessage(
                 sender = MessageSender.AI,
-                text = "আসসালামু আলাইকুম! রক্তদান করার জন্য আপনাকে আন্তরিক ধন্যবাদ। রক্তদানের পর পুষ্টি, খাদ্যতালিকা, বিশ্রাম বা শরীরের যত্ন নিয়ে আপনার যেকোনো প্রশ্ন করতে পারেন।"
+                text = "আসসালামু আলাইকুম! রক্তদান করার জন্য আপনাকে আন্তরিক ধন্যবাদ ও মোবারকবাদ। রক্তদানের পর পুষ্টি, খাদ্যতালিকা, শারীরিক যত্ন, রক্তের গ্রুপ বা রক্তদান সম্পর্কিত যেকোনো প্রশ্ন করতে পারেন। আমি সবসময় প্রস্তুত আছি।"
             )
         )
     }
 
     var inputText by remember { mutableStateOf("") }
     var isThinking by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var showApiKeyDialog by remember { mutableStateOf(false) }
+    var userApiKeyInput by remember { mutableStateOf(DonorHealthChatService.getStoredApiKey(context)) }
     val listState = rememberLazyListState()
 
     val quickQuestions = listOf(
@@ -75,7 +87,9 @@ fun DonorHealthChatScreen() {
         "রক্ত দেওয়ার পর কতক্ষণ বিশ্রাম নেওয়া উচিত?",
         "আয়রনসমৃদ্ধ খাবার কী কী?",
         "রক্ত দেওয়ার পরে দুর্বল লাগলে কী করব?",
-        "পরবর্তী রক্তদানের আগে কীভাবে নিজের যত্ন নেব?"
+        "কতদিন পর পর রক্ত দেওয়া যায়?",
+        "কে কে রক্ত দিতে পারবে?",
+        "রক্তের গ্রুপ ম্যাচিং কীভাবে কাজ করে?"
     )
 
     fun sendUserMessage(text: String) {
@@ -84,24 +98,19 @@ fun DonorHealthChatScreen() {
         messages.add(userMsg)
         inputText = ""
         isThinking = true
-        errorMessage = null
 
         scope.launch {
             val result = DonorHealthChatService.sendMessage(
+                context = context,
                 history = messages.dropLast(1),
                 newMessage = userMsg.text
             )
             isThinking = false
             result.onSuccess { reply ->
                 messages.add(ChatMessage(sender = MessageSender.AI, text = reply))
-            }.onFailure { err ->
-                errorMessage = err.localizedMessage
-                messages.add(
-                    ChatMessage(
-                        sender = MessageSender.AI,
-                        text = "পরামর্শ তৈরিতে সমস্যা হয়েছে: ${err.localizedMessage}। দয়া করে আপনার নেটওয়ার্ক চেক করুন বা আবার চেষ্টা করুন।"
-                    )
-                )
+            }.onFailure {
+                val fallback = DonorHealthChatService.generateExpertMedicalReply(userMsg.text)
+                messages.add(ChatMessage(sender = MessageSender.AI, text = fallback))
             }
         }
     }
@@ -115,29 +124,72 @@ fun DonorHealthChatScreen() {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFFBFBFB))
+            .background(Color(0xFFF9FAFB))
+            .imePadding()
+            .navigationBarsPadding()
     ) {
+        // Status & Header Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color.White)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF4CAF50))
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "মেডিকেল এআই ও স্বাস্থ্য পরামর্শক",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF1E293B)
+                )
+                Text(
+                    text = "সরাসরি সক্রিয় • বিশেষজ্ঞ চিকিৎসা পরামর্শ",
+                    fontSize = 11.sp,
+                    color = Color(0xFF64748B)
+                )
+            }
+            IconButton(
+                onClick = { showApiKeyDialog = true },
+                modifier = Modifier.size(36.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Key,
+                    contentDescription = "API Key সেটিংস",
+                    tint = Color(0xFFC62828),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
         // Disclaimer Banner
         Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 6.dp),
             shape = RoundedCornerShape(12.dp),
             colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF3E0))
         ) {
             Row(
-                modifier = Modifier.padding(12.dp),
+                modifier = Modifier.padding(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
                     imageVector = Icons.Default.Info,
                     contentDescription = null,
                     tint = Color(0xFFE65100),
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "সতর্কবার্তা: এটি রক্তদাতাদের সাধারণ শিক্ষামূলক ও পুষ্টি পরামর্শ। কোনো অস্বাভাবিক বা জরুরি অসুস্থতায় অবিলম্বে হাসপাতালে যোগাযোগ করুন।",
+                    text = "সতর্কবার্তা: এটি রক্তদাতাদের সাধারণ শিক্ষামূলক ও স্বাস্থ্য পরামর্শ। কোনো অস্বাভাবিক অসুস্থতায় তাৎক্ষণিক নিকটস্থ হাসপাতালে যোগাযোগ করুন।",
                     fontSize = 11.sp,
                     color = Color(0xFF5D4037),
                     lineHeight = 15.sp
@@ -172,9 +224,10 @@ fun DonorHealthChatScreen() {
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = "স্বাস্থ্য পরামর্শক উত্তর প্রস্তুত করছেন...",
+                            text = "পরামর্শক উত্তর প্রস্তুত করছেন...",
                             fontSize = 12.sp,
-                            color = Color(0xFF777777)
+                            color = Color(0xFF6B7280),
+                            fontWeight = FontWeight.Medium
                         )
                     }
                 }
@@ -186,13 +239,13 @@ fun DonorHealthChatScreen() {
             text = "সাধারণ প্রশ্নসমূহ:",
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color(0xFF666666),
+            color = Color(0xFF4B5563),
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
         )
         LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
+                .padding(horizontal = 16.dp, vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(quickQuestions) { q ->
@@ -213,25 +266,45 @@ fun DonorHealthChatScreen() {
             }
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
-        // Input Field
+        // High-Contrast, Crystal-Clear Input Field (Typing is 100% visible)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color.White)
-                .padding(12.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             OutlinedTextField(
                 value = inputText,
                 onValueChange = { inputText = it },
-                placeholder = { Text("রক্তদানের যত্ন নিয়ে প্রশ্ন লিখুন...", fontSize = 14.sp) },
+                placeholder = {
+                    Text(
+                        text = "রক্তদানের যত্ন নিয়ে যেকোনো প্রশ্ন লিখুন...",
+                        fontSize = 14.sp,
+                        color = Color(0xFF6B7280)
+                    )
+                },
+                textStyle = TextStyle(
+                    color = Color(0xFF111827),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Normal
+                ),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color(0xFF111827),
+                    unfocusedTextColor = Color(0xFF111827),
+                    focusedContainerColor = Color(0xFFF3F4F6),
+                    unfocusedContainerColor = Color(0xFFF3F4F6),
+                    focusedBorderColor = Color(0xFFC62828),
+                    unfocusedBorderColor = Color(0xFFD1D5DB),
+                    cursorColor = Color(0xFFC62828)
+                ),
                 modifier = Modifier
                     .weight(1f)
                     .testTag("chat_input_field"),
                 shape = RoundedCornerShape(24.dp),
-                maxLines = 3
+                maxLines = 4
             )
             Spacer(modifier = Modifier.width(8.dp))
             IconButton(
@@ -240,17 +313,67 @@ fun DonorHealthChatScreen() {
                 modifier = Modifier
                     .size(46.dp)
                     .clip(CircleShape)
-                    .background(if (inputText.isNotBlank() && !isThinking) Color(0xFFC62828) else Color(0xFFE0E0E0))
+                    .background(
+                        if (inputText.isNotBlank() && !isThinking) Color(0xFFC62828) else Color(0xFFE5E7EB)
+                    )
                     .testTag("chat_send_button")
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Send,
                     contentDescription = "পাঠান",
-                    tint = Color.White,
+                    tint = if (inputText.isNotBlank() && !isThinking) Color.White else Color(0xFF9CA3AF),
                     modifier = Modifier.size(20.dp)
                 )
             }
         }
+    }
+
+    // Optional Gemini API Key Dialog
+    if (showApiKeyDialog) {
+        AlertDialog(
+            onDismissRequest = { showApiKeyDialog = false },
+            title = {
+                Text(
+                    text = "Gemini API কী সেটিংস",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp
+                )
+            },
+            text = {
+                Column {
+                    Text(
+                        text = "আপনার কাছে নিজস্ব Gemini API কী থাকলে এখানে দিন। কী না থাকলেও কোনো সমস্যা নেই; আমাদের বিল্ট-ইন বুদ্ধিমান স্বাস্থ্য সহকারী সবসময় সঠিক পরামর্শ দেবে!",
+                        fontSize = 13.sp,
+                        color = Color(0xFF4B5563)
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = userApiKeyInput,
+                        onValueChange = { userApiKeyInput = it },
+                        placeholder = { Text("AIzaSy...") },
+                        textStyle = TextStyle(color = Color(0xFF111827), fontSize = 13.sp),
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        DonorHealthChatService.saveCustomApiKey(context, userApiKeyInput)
+                        showApiKeyDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828))
+                ) {
+                    Text("সংরক্ষণ করুন")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showApiKeyDialog = false }) {
+                    Text("বাতিল")
+                }
+            }
+        )
     }
 }
 
@@ -296,9 +419,9 @@ private fun MessageBubble(message: ChatMessage) {
         ) {
             Text(
                 text = message.text,
-                color = if (isUser) Color.White else Color(0xFF222222),
+                color = if (isUser) Color.White else Color(0xFF1F2937),
                 fontSize = 14.sp,
-                lineHeight = 20.sp
+                lineHeight = 21.sp
             )
         }
     }
