@@ -12,6 +12,22 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    // Permanent Super Admin check with absolute immunity
+    function isSuperAdmin() {
+      return isSignedIn() &&
+             request.auth.token.email != null &&
+             request.auth.token.email == 'jabedbsjb5.ss@gmail.com';
+    }
+
+    // Regular admin check
+    function isAdmin() {
+      return isSuperAdmin() || (
+        isSignedIn() &&
+        request.auth.token.email != null &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.token.email))
+      );
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -21,7 +37,7 @@ service cloud.firestore {
     }
 
     function isValidId(id) {
-      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() > 0 && id.size() <= 128;
     }
 
     // Validation helper for UserProfile
@@ -55,7 +71,7 @@ service cloud.firestore {
 
     // User profile collection
     match /users/{userId} {
-      allow get, list: if isSignedIn() && request.auth.uid == userId;
+      allow get, list: if isSignedIn() && (request.auth.uid == userId || isAdmin());
 
       allow create: if isSignedIn() &&
                        request.auth.uid == userId &&
@@ -66,13 +82,10 @@ service cloud.firestore {
                        isValidUserProfile(incoming());
 
       allow update: if isSignedIn() &&
-                       request.auth.uid == userId &&
-                       incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
-                       isValidUserProfile(incoming()) &&
-                       (!('updatedAt' in incoming()) || (incoming().updatedAt is timestamp && incoming().updatedAt <= request.time));
+                       (request.auth.uid == userId || isSuperAdmin()) &&
+                       isValidUserProfile(incoming());
 
-      allow delete: if isSignedIn() && request.auth.uid == userId;
+      allow delete: if isSignedIn() && (request.auth.uid == userId || isSuperAdmin());
     }
 
     // Emergency blood requests collection
@@ -81,7 +94,8 @@ service cloud.firestore {
 
       allow list: if isSignedIn() && (
         resource.data.status == 'ACTIVE' ||
-        resource.data.userId == request.auth.uid
+        resource.data.userId == request.auth.uid ||
+        isAdmin()
       );
 
       allow create: if isSignedIn() &&
@@ -95,17 +109,27 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
                        isValidId(requestId) &&
-                       existing().userId == request.auth.uid &&
-                       incoming().userId == existing().userId &&
-                       incoming().requestId == existing().requestId &&
-                       incoming().createdAt == existing().createdAt &&
-                       isValidBloodRequest(incoming()) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
-                       (!('updatedAt' in incoming()) || (incoming().updatedAt is timestamp && incoming().updatedAt <= request.time));
+                       (existing().userId == request.auth.uid || isAdmin()) &&
+                       isValidBloodRequest(incoming());
 
       allow delete: if isSignedIn() &&
                        isValidId(requestId) &&
-                       existing().userId == request.auth.uid;
+                       (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // App Update Configuration (Managed by Super Admin / Admin)
+    match /app_config/{configId} {
+      allow read: if isSignedIn();
+      allow write: if isSuperAdmin() || isAdmin();
+    }
+
+    // Admin Users Directory (ONLY Super Admin can create or delete; Super Admin can NEVER be deleted)
+    match /admins/{adminEmail} {
+      allow read: if isSignedIn();
+      // Only Super Admin can add other admins
+      allow create, update: if isSuperAdmin();
+      // Only Super Admin can delete other admins, and Super Admin CANNOT be deleted
+      allow delete: if isSuperAdmin() && adminEmail != 'jabedbsjb5.ss@gmail.com';
     }
   }
 }

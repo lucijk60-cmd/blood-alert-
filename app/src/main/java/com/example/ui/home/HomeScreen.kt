@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Emergency
@@ -89,7 +90,10 @@ fun HomeScreen(
     onNavigateToCreateRequest: () -> Unit,
     onOpenProfile: () -> Unit,
     onEnableLocationClicked: () -> Unit,
-    onTriggerTestAlert: () -> Unit = {}
+    onTriggerTestAlert: () -> Unit = {},
+    isAdmin: Boolean = false,
+    isSuperAdmin: Boolean = false,
+    onOpenAdmin: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -190,23 +194,93 @@ fun HomeScreen(
                     }
                 }
 
-                // Profile button
-                IconButton(
-                    onClick = onOpenProfile,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFFF5F5F5))
-                        .testTag("open_profile_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Person,
-                        contentDescription = "প্রোফাইল",
-                        tint = Color(0xFFC62828)
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (isAdmin) {
+                        IconButton(
+                            onClick = onOpenAdmin,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(if (isSuperAdmin) Color(0xFFE8F5E9) else Color(0xFFFFEBEE))
+                                .testTag("open_admin_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AdminPanelSettings,
+                                contentDescription = "অ্যাডমিন প্যানেল",
+                                tint = if (isSuperAdmin) Color(0xFF2E7D32) else Color(0xFFC62828)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+
+                    // Profile button
+                    IconButton(
+                        onClick = onOpenProfile,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFF5F5F5))
+                            .testTag("open_profile_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Person,
+                            contentDescription = "প্রোফাইল",
+                            tint = Color(0xFFC62828)
+                        )
+                    }
                 }
             }
             HorizontalDivider(color = Color(0xFFEEEEEE), thickness = 1.dp)
+        }
+
+        // Admin Quick Banner (If Admin / Super Admin)
+        if (isAdmin) {
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .clickable { onOpenAdmin() },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isSuperAdmin) Color(0xFFE8F5E9) else Color(0xFFEDE7F6)
+                    ),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        if (isSuperAdmin) Color(0xFFA5D6A7) else Color(0xFFD1C4E9)
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(
+                                imageVector = Icons.Default.AdminPanelSettings,
+                                contentDescription = null,
+                                tint = if (isSuperAdmin) Color(0xFF2E7D32) else Color(0xFF512DA8),
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = if (isSuperAdmin) "👑 সুপার অ্যাডমিন কন্ট্রোল ও আপডেট পাবলিশার" else "🛡️ অ্যাডমিন ড্যাশবোর্ড ও আপডেট",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isSuperAdmin) Color(0xFF1B5E20) else Color(0xFF311B92)
+                            )
+                        }
+                        Text(
+                            text = "প্রবেশ ➔",
+                            fontSize = 12.sp,
+                            color = if (isSuperAdmin) Color(0xFF2E7D32) else Color(0xFF512DA8),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
         }
 
         // 1. One Prominent Button: “জরুরি রক্তের আবেদন করুন”

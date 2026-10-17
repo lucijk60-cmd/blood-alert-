@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.data.model.BloodRequest
+import com.example.ui.alert.EmergencyAlertActivity
 import java.net.URLEncoder
 
 object EmergencyNotificationHelper {
@@ -60,15 +61,22 @@ object EmergencyNotificationHelper {
         val title = "🚨 জরুরি সতর্কবার্তা! রক্তের প্রয়োজন [${request.bloodGroup}]"
         val contentText = "${request.patientName} এর জন্য $bagsText ব্যাগ ${request.bloodGroup} রক্ত প্রয়োজন$distanceInfo।"
 
-        // Main Tap Intent: opens app and pops full-screen alert
-        val openAppIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra("EMERGENCY_ALERT_REQ_ID", request.requestId)
+        // Full-screen Intent: immediately displays the Emergency Alert Dialog over whatever app the user is in
+        val alertScreenIntent = Intent(context, EmergencyAlertActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            putExtra("EXTRA_REQ_ID", request.requestId)
+            putExtra("EXTRA_PATIENT_NAME", request.patientName)
+            putExtra("EXTRA_BLOOD_GROUP", request.bloodGroup)
+            putExtra("EXTRA_BAGS_COUNT", request.bagsCount)
+            putExtra("EXTRA_LOCATION_NAME", request.locationName)
+            putExtra("EXTRA_WHATSAPP", request.whatsappNumber)
+            putExtra("EXTRA_REASON", request.reason)
+            distanceKm?.let { putExtra("EXTRA_DISTANCE_KM", it) }
         }
-        val openAppPendingIntent = PendingIntent.getActivity(
+        val fullScreenPendingIntent = PendingIntent.getActivity(
             context,
             request.requestId.hashCode(),
-            openAppIntent,
+            alertScreenIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -95,9 +103,9 @@ object EmergencyNotificationHelper {
             )
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
-            .setFullScreenIntent(openAppPendingIntent, true)
+            .setFullScreenIntent(fullScreenPendingIntent, true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setContentIntent(openAppPendingIntent)
+            .setContentIntent(fullScreenPendingIntent)
             .setAutoCancel(true)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
             .addAction(
@@ -115,5 +123,8 @@ object EmergencyNotificationHelper {
         } catch (e: SecurityException) {
             // Missing permission on runtime
         }
+
+        // Directly launch the screen alert window over any app
+        EmergencyAlertActivity.launchAlert(context, request, distanceKm)
     }
 }

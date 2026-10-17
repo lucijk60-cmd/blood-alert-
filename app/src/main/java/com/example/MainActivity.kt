@@ -43,10 +43,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import com.example.BuildConfig
+import com.example.data.model.AdminUser
 import com.example.data.model.BloodRequest
 import com.example.data.model.UserProfile
 import com.example.data.repository.BloodAlertRepository
 import android.os.Build
+import com.example.ui.admin.AdminControlScreen
 import com.example.ui.alert.EmergencyAlertPopupDialog
 import com.example.ui.auth.AuthScreen
 import com.example.ui.chat.DonorHealthChatScreen
@@ -54,6 +58,7 @@ import com.example.ui.home.HomeScreen
 import com.example.ui.profile.DonorProfileDialog
 import com.example.ui.request.BloodRequestScreen
 import com.example.ui.theme.MyApplicationTheme
+import com.example.ui.update.InAppUpdateDialog
 import com.example.util.EmergencyNotificationHelper
 import com.example.util.GeoUtils
 import com.google.android.gms.location.LocationServices
@@ -65,6 +70,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         EmergencyNotificationHelper.createNotificationChannel(this)
+
+        // Start 24/7 background blood alert listener service
+        com.example.service.BloodAlertForegroundService.startService(this)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
@@ -106,9 +114,18 @@ fun MainApp() {
         )
     } else {
         val uid = currentUser!!.uid
+        val currentEmail = currentUser!!.email
+        val isSuperAdmin = AdminUser.isSuperAdmin(currentEmail)
         val repository = remember(context) { BloodAlertRepository(context) }
 
-        // Navigation state: 0 = Home, 1 = Blood Request Form, 2 = Donor Health Chat
+        val adminsList by repository.observeAdmins().collectAsState(initial = emptyList())
+        val isAdmin = isSuperAdmin || adminsList.any { it.email.equals(currentEmail, ignoreCase = true) }
+
+        // In-App Update state
+        val updateConfig by repository.observeAppUpdateConfig().collectAsState(initial = null)
+        var dismissedUpdateVersionCode by remember { mutableStateOf<Long?>(null) }
+
+        // Navigation state: 0 = Home, 1 = Blood Request Form, 2 = Donor Health Chat, 3 = Admin
         var selectedTab by remember { mutableIntStateOf(0) }
         var showProfileDialog by remember { mutableStateOf(false) }
 
@@ -251,6 +268,27 @@ fun MainApp() {
                         ),
                         modifier = Modifier.testTag("nav_item_health_chat")
                     )
+
+                    if (isAdmin) {
+                        NavigationBarItem(
+                            selected = selectedTab == 3,
+                            onClick = { selectedTab = 3 },
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Default.AdminPanelSettings,
+                                    contentDescription = "অ্যাডমিন",
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            },
+                            label = { Text(if (isSuperAdmin) "সুপার অ্যাডমিন" else "অ্যাডমিন", fontSize = 10.sp, fontWeight = if (selectedTab == 3) FontWeight.Bold else FontWeight.Normal) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = Color(0xFFC62828),
+                                selectedTextColor = Color(0xFFC62828),
+                                indicatorColor = Color(0xFFFFEBEE)
+                            ),
+                            modifier = Modifier.testTag("nav_item_admin")
+                        )
+                    }
                 }
             }
         ) { innerPadding ->
@@ -267,6 +305,9 @@ fun MainApp() {
                         userLat = userLat,
                         userLon = userLon,
                         repository = repository,
+                        isAdmin = isAdmin,
+                        isSuperAdmin = isSuperAdmin,
+                        onOpenAdmin = { selectedTab = 3 },
                         onNavigateToCreateRequest = { selectedTab = 1 },
                         onOpenProfile = { showProfileDialog = true },
                         onEnableLocationClicked = {
@@ -308,6 +349,10 @@ fun MainApp() {
                         onRequestSubmitted = { selectedTab = 0 }
                     )
                     2 -> DonorHealthChatScreen()
+                    3 -> AdminControlScreen(
+                        repository = repository,
+                        onBack = { selectedTab = 0 }
+                    )
                 }
             }
 
@@ -333,6 +378,16 @@ fun MainApp() {
                     distanceKm = alertDistanceKm,
                     onDismiss = { activeEmergencyAlert = null }
                 )
+            }
+
+            // In-App Direct APK Update Dialog
+            updateConfig?.let { cfg ->
+                if (cfg.latestVersionCode > BuildConfig.VERSION_CODE && dismissedUpdateVersionCode != cfg.latestVersionCode) {
+                    InAppUpdateDialog(
+                        config = cfg,
+                        onDismiss = { dismissedUpdateVersionCode = cfg.latestVersionCode }
+                    )
+                }
             }
         }
     }

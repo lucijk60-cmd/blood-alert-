@@ -167,4 +167,152 @@ class BloodAlertRepository(private val db: FirebaseFirestore) {
             Result.failure(e)
         }
     }
+
+    /**
+     * Deletes a blood request (allowed for owner or admin).
+     */
+    suspend fun deleteBloodRequest(requestId: String): Result<Unit> {
+        requireUserId()
+        val docRef = db.collection("requests").document(requestId)
+        return try {
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Observes In-App update configuration in real-time.
+     */
+    fun observeAppUpdateConfig(): Flow<com.example.data.model.AppUpdateConfig?> = callbackFlow {
+        val docRef = db.collection("app_config").document("update")
+        val registration = docRef.addSnapshotListener { snapshot, error ->
+            if (error != null) {
+                trySend(null)
+                return@addSnapshotListener
+            }
+            if (snapshot != null && snapshot.exists()) {
+                val config = snapshot.toObject(com.example.data.model.AppUpdateConfig::class.java)
+                trySend(config)
+            } else {
+                trySend(null)
+            }
+        }
+        awaitClose { registration.remove() }
+    }.catch {
+        emit(null)
+    }
+
+    /**
+     * Publishes a new In-App APK update (Super Admin or Admin only).
+     */
+    suspend fun publishAppUpdate(config: com.example.data.model.AppUpdateConfig): Result<Unit> {
+        requireUserId()
+        val docRef = db.collection("app_config").document("update")
+        return try {
+            val payload = config.toMap().toMutableMap()
+            payload["updatedAt"] = FieldValue.serverTimestamp()
+            docRef.set(payload).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Observes registered admin list.
+     */
+    fun observeAdmins(): Flow<List<com.example.data.model.AdminUser>> {
+        val path = "admins"
+        return db.collection(path)
+            .snapshots()
+            .map { snapshot ->
+                val list = snapshot.toObjects(com.example.data.model.AdminUser::class.java).toMutableList()
+                // Ensure Super Admin is always present at top
+                if (list.none { it.email.equals(com.example.data.model.AdminUser.SUPER_ADMIN_EMAIL, ignoreCase = true) }) {
+                    list.add(
+                        0,
+                        com.example.data.model.AdminUser(
+                            email = com.example.data.model.AdminUser.SUPER_ADMIN_EMAIL,
+                            role = "SUPER_ADMIN",
+                            addedBy = "SYSTEM"
+                        )
+                    )
+                }
+                list.toList()
+            }
+            .catch {
+                emit(
+                    listOf(
+                        com.example.data.model.AdminUser(
+                            email = com.example.data.model.AdminUser.SUPER_ADMIN_EMAIL,
+                            role = "SUPER_ADMIN",
+                            addedBy = "SYSTEM"
+                        )
+                    )
+                )
+            }
+    }
+
+    /**
+     * Adds a new Admin (ONLY Super Admin can execute).
+     */
+    suspend fun addAdmin(targetEmail: String, currentEmail: String?): Result<Unit> {
+        if (!com.example.data.model.AdminUser.isSuperAdmin(currentEmail)) {
+            return Result.failure(IllegalStateException("শুধুমাত্র সুপার অ্যাডমিন (jabedbsjb5.ss@gmail.com) নতুন অ্যাডমিন যোগ করতে পারেন।"))
+        }
+        val cleanEmail = targetEmail.trim().lowercase()
+        val docRef = db.collection("admins").document(cleanEmail)
+        return try {
+            val adminData = mapOf(
+                "email" to cleanEmail,
+                "role" to "ADMIN",
+                "addedBy" to (currentEmail ?: com.example.data.model.AdminUser.SUPER_ADMIN_EMAIL),
+                "addedAt" to FieldValue.serverTimestamp()
+            )
+            docRef.set(adminData).await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Removes an Admin (ONLY Super Admin can remove; Super Admin can NEVER be removed).
+     */
+    suspend fun removeAdmin(targetEmail: String, currentEmail: String?): Result<Unit> {
+        if (!com.example.data.model.AdminUser.isSuperAdmin(currentEmail)) {
+            return Result.failure(IllegalStateException("শুধুমাত্র সুপার অ্যাডমিন (jabedbsjb5.ss@gmail.com) অন্য অ্যাডমিনদের রিমুভ করতে পারেন।"))
+        }
+        if (com.example.data.model.AdminUser.isSuperAdmin(targetEmail)) {
+            return Result.failure(IllegalStateException("সুপার অ্যাডমিনকে কখনোই মুছে ফেলা বা ক্ষমতাচ্যুত করা যাবে না!"))
+        }
+        val cleanEmail = targetEmail.trim().lowercase()
+        val docRef = db.collection("admins").document(cleanEmail)
+        return try {
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Observes all registered donors (Admin only).
+     */
+    fun observeAllDonors(): Flow<List<UserProfile>> {
+        return db.collection("users")
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(UserProfile::class.java)
+            }
+            .catch {
+                emit(emptyList())
+            }
+    }
 }

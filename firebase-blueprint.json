@@ -40,6 +40,33 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Update timestamp via serverTimestamp()" }
       },
       "required": ["requestId", "userId", "patientName", "bloodGroup", "bagsCount", "whatsappNumber", "status", "createdAt"]
+    },
+    "AppUpdateConfig": {
+      "title": "AppUpdateConfig",
+      "description": "In-app direct update configuration managed by Super Admin",
+      "type": "object",
+      "properties": {
+        "latestVersionCode": { "type": "integer", "description": "Latest APK version code" },
+        "latestVersionName": { "type": "string", "description": "Latest APK version name e.g. 1.2" },
+        "apkDownloadUrl": { "type": "string", "description": "Direct download URL for the APK" },
+        "releaseNotes": { "type": "string", "description": "What's new in this update in Bengali" },
+        "forceUpdate": { "type": "boolean", "description": "Whether update is mandatory" },
+        "updatedBy": { "type": "string", "description": "Admin email who published update" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp" }
+      },
+      "required": ["latestVersionCode", "latestVersionName", "apkDownloadUrl"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Admin permissions record managed exclusively by Super Admin",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "description": "Email address of the admin" },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "ADMIN"], "description": "Admin role" },
+        "addedBy": { "type": "string", "description": "Super admin who granted access" },
+        "addedAt": { "type": "string", "format": "date-time", "description": "Grant timestamp" }
+      },
+      "required": ["email", "role"]
     }
   },
   "firestore": {
@@ -50,6 +77,14 @@
     "/requests/{requestId}": {
       "schema": "BloodRequest",
       "description": "Stores active and past blood donation requests for 30km emergency alerts"
+    },
+    "/app_config/{configId}": {
+      "schema": "AppUpdateConfig",
+      "description": "Stores in-app update and version configurations"
+    },
+    "/admins/{adminEmail}": {
+      "schema": "AdminUser",
+      "description": "Stores registered admins managed only by Super Admin"
     }
   }
 }
