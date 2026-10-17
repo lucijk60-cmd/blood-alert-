@@ -435,6 +435,7 @@
       <h1>🩸 ব্লাড ডোনার অ্যালার্ট</h1>
       <p class="subtitle">জরুরি রক্তের প্রয়োজনে রক্তদাতা ও গ্রহীতাদের দ্রুততম সময়ে সংযুক্ত করার জীবনরক্ষাকারী স্মার্ট মোবাইল প্ল্যাটফর্ম।</p>
       <div class="actions">
+        <a href="#download" class="btn btn-primary" style="background: #2E7D32; color: white;">⬇️ APK ডাউনলোড করুন (Android)</a>
         <button onclick="openRequestModal()" class="btn btn-primary">🚨 রক্তের জরুরি রিকোয়েস্ট পাঠান</button>
         <a href="#search" class="btn btn-outline">🔍 ডোনার খুঁজুন</a>
       </div>
@@ -534,20 +535,52 @@
 
     <!-- Mobile App Download Promo -->
     <section id="download">
-      <div style="background: white; border-radius: 20px; padding: 3rem 2rem; border: 1px solid var(--border); text-align: center; box-shadow: 0 4px 20px rgba(0,0,0,0.05);">
-        <span style="font-size: 3rem; margin-bottom: 1rem; display: inline-block;">📱</span>
-        <h2 style="color: var(--primary-dark); font-size: 2rem; margin-bottom: 0.75rem;">নেটিভ অ্যান্ড্রয়েড অ্যাপ ডাউনলোড</h2>
-        <p style="color: var(--text-muted); max-width: 650px; margin: 0 auto 1.75rem; font-size: 1.05rem;">
-          জেটপ্যাক কম্পোজ এবং ফায়ারবেস ক্লাউড দিয়ে নির্মিত আমাদের দ্রুতগতির অ্যান্ড্রয়েড অ্যাপ। এতে রয়েছে ইনস্ট্যান্ট পুশ অ্যালার্ট ও অফলাইন ক্যাশিং।
+      <div style="background: white; border-radius: 20px; padding: 3rem 2rem; border: 2px solid #2E7D32; text-align: center; box-shadow: 0 10px 30px rgba(46,125,50,0.12);">
+        <span style="font-size: 3.5rem; margin-bottom: 0.5rem; display: inline-block;">📲</span>
+        <br>
+        <span style="display: inline-block; background: #E8F5E9; color: #2E7D32; padding: 0.4rem 1.2rem; border-radius: 999px; font-weight: 700; font-size: 0.95rem; margin-bottom: 1.25rem; border: 1px solid #A5D6A7;">
+          ⚡ রিয়েল-টাইম ইমার্জেন্সি অ্যালার্ট সাপোর্টেড
+        </span>
+        <h2 style="color: #1B5E20; font-size: 2.2rem; margin-bottom: 0.75rem;">অ্যান্ড্রয়েড APK সরাসরি ডাউনলোড করুন</h2>
+        <p style="color: var(--text-muted); max-width: 720px; margin: 0 auto 1.75rem; font-size: 1.15rem; line-height: 1.7;">
+          <strong>যে সকল ব্যবহারকারীর ফোনে এই অ্যাপটি ইনস্টল থাকবে:</strong><br>
+          আশপাশে (৩০ কিমির মধ্যে) কারো কোনো রক্তের গ্রুপের প্রয়োজন হলে স্বয়ংক্রিয়ভাবে তাদের ফোনে <strong>উচ্চ-শব্দের জরুরি অ্যালার্ট নোটিফিকেশন ও ভাইব্রেশন</strong> বেজে উঠবে!
         </p>
 
-        <div style="display: flex; gap: 1rem; justify-content: center; flex-wrap: wrap;">
-          <a href="#" onclick="alert('Google Play Store রিলিজ প্রস্তুত হচ্ছে। আপনি সোর্স কোড থেকে সরাসরি APK ইন্সটল করতে পারেন।'); return false;" class="btn btn-danger" style="background: #111827;">
-            🛍️ Google Play Store (আসছে শীঘ্রই)
+        <!-- Prominent Download Buttons -->
+        <div style="display: flex; gap: 1rem; justify-content: center; flex-wrap: wrap; margin-bottom: 2rem;">
+          <a href="BloodAlert.apk" download="BloodAlert.apk" class="btn btn-primary" style="background: #2E7D32; color: white; font-size: 1.25rem; padding: 1.1rem 2.2rem; box-shadow: 0 6px 20px rgba(46,125,50,0.35);">
+            ⬇️ BloodAlert.apk ডাউনলোড করুন (28 MB)
           </a>
-          <button onclick="openRequestModal()" class="btn btn-primary" style="border: 1.5px solid var(--border);">
-            ➕ রক্তদাতা হিসেবে নিবন্ধন করুন
-          </button>
+          <a href="app-debug.apk" download="app-debug.apk" class="btn btn-outline" style="color: #2E7D32; border-color: #2E7D32; background: #F1F8E9;">
+            📁 বিকল্প মিরর লিংক (Mirror APK)
+          </a>
+        </div>
+
+        <!-- Alert Feature Explanation Cards -->
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1.25rem; text-align: left; margin-top: 2rem;">
+          <div style="background: #FFF3E0; border: 1px solid #FFE0B2; border-radius: 14px; padding: 1.25rem;">
+            <h4 style="color: #E65100; margin-bottom: 0.4rem; font-size: 1.1rem;">🔔 ইনস্ট্যান্ট পুশ অ্যালার্ট</h4>
+            <p style="color: #795548; font-size: 0.95rem; margin: 0;">অ্যাপটি ইনস্টল করার পর নোটিফিকেশন পারমিশন অন রাখুন। রিকোয়েস্ট পোস্ট হওয়ার ১ সেকেন্ডের মধ্যে অ্যালার্ট আসবে।</p>
+          </div>
+          <div style="background: #E8F5E9; border: 1px solid #C8E6C9; border-radius: 14px; padding: 1.25rem;">
+            <h4 style="color: #2E7D32; margin-bottom: 0.4rem; font-size: 1.1rem;">📍 ৩০ কিমি স্মার্ট রেডিয়াস</h4>
+            <p style="color: #33691E; font-size: 0.95rem; margin: 0;">আপনার বর্তমান লোকেশনের ৩০ কিলোমিটারের মধ্যকার রোগীর গ্রুপ ম্যাচ করলেই কেবল অ্যালার্ট পাঠানো হয়।</p>
+          </div>
+          <div style="background: #FFEBEE; border: 1px solid #FFCDD2; border-radius: 14px; padding: 1.25rem;">
+            <h4 style="color: #C62828; margin-bottom: 0.4rem; font-size: 1.1rem;">🩸 ডোনার প্রাপ্যতা টগল</h4>
+            <p style="color: #B71C1C; font-size: 0.95rem; margin: 0;">রক্তদান করার পর ৩ মাসের জন্য অটোমেটিক 'Unavailable' মোড অন রাখতে পারবেন যাতে অহেতুক কল না আসে।</p>
+          </div>
+        </div>
+
+        <div class="info-banner" style="text-align: left; max-width: 750px; margin: 2rem auto 0; background: #FFF8E1; border-left: 5px solid #FFA000; padding: 1.25rem 1.5rem; border-radius: 12px;">
+          <h4 style="color: #E65100; margin-bottom: 0.5rem; font-size: 1.1rem;">💡 ফোনে কীভাবে ইনস্টল ও চালু করবেন?</h4>
+          <ol style="padding-left: 1.25rem; color: #5D4037; font-size: 0.95rem; line-height: 1.7;">
+            <li>উপরের <strong>"BloodAlert.apk ডাউনলোড করুন"</strong> বাটনে ক্লিক করে ফাইলটি ফোনে ডাউনলোড করুন।</li>
+            <li>ফোনের নোটিফিকেশন বার বা Download ফোল্ডার থেকে <code>BloodAlert.apk</code> ফাইলে ট্যাপ করুন।</li>
+            <li>যদি "Install unknown apps" মেসেজ আসে, তবে সেটিংসে গিয়ে ব্রাউজার বা ফাইল ম্যানেজারকে অনুমতি (Allow) দিন।</li>
+            <li>অ্যাপটি ওপেন করে <strong>Notification (নোটিফিকেশন)</strong> এবং <strong>Location (লোকেশন)</strong> অনুমতি এলাও করুন। ব্যস, আশপাশে জরুরি রক্তের প্রয়োজন হলেই আপনার মোবাইলে অ্যালার্ট নোটিফিকেশন চলে আসবে!</li>
+          </ol>
         </div>
       </div>
     </section>
