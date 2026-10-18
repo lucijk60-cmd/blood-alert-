@@ -147,21 +147,35 @@ class BloodAlertForegroundService : Service() {
                                 .toObject(BloodRequest::class.java)
                                 .copy(requestId = dc.document.id)
 
-                            // Ignore invalid IDs and own requests.
+                            // Ignore invalid IDs and own requests
                             if (req.requestId.isBlank()) continue
                             if (req.userId == currentUid) continue
 
-                            // Atomically reserve this ID locally
-                            // before displaying the alert.
+                            val ownCreatedIds = getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+                                .getStringSet("own_created_req_ids", emptySet()) ?: emptySet()
+                            if (req.requestId in ownCreatedIds) continue
+
+                            // 30 km radius check
+                            val locPrefs = getSharedPreferences("user_location_prefs", Context.MODE_PRIVATE)
+                            val savedLat = if (locPrefs.contains("last_lat")) locPrefs.getFloat("last_lat", 0f).toDouble() else null
+                            val savedLon = if (locPrefs.contains("last_lon")) locPrefs.getFloat("last_lon", 0f).toDouble() else null
+                            var calculatedDist: Double? = null
+                            if (savedLat != null && savedLon != null && req.latitude != null && req.longitude != null) {
+                                calculatedDist = com.example.util.GeoUtils.calculateDistanceKm(savedLat, savedLon, req.latitude, req.longitude)
+                                if (calculatedDist > com.example.util.GeoUtils.ALERT_RADIUS_KM) {
+                                    Log.i(TAG, "Request is ${calculatedDist}km away (>30km). Alert skipped.")
+                                    continue
+                                }
+                            }
+
+                            // Atomically reserve this ID locally before displaying the alert
                             if (!markRequestAsNotified(req.requestId)) {
                                 continue
                             }
 
                             Log.i(
                                 TAG,
-                                "New blood request: " +
-                                        "${req.bloodGroup} for " +
-                                        "${req.patientName}"
+                                "New blood request within range: ${req.bloodGroup} for ${req.patientName}, dist: $calculatedDist km"
                             )
 
                             EmergencySoundHelper.playEmergencyAlarm(
@@ -172,13 +186,13 @@ class BloodAlertForegroundService : Service() {
                                 .sendEmergencyAlertNotification(
                                     context = applicationContext,
                                     request = req,
-                                    distanceKm = null
+                                    distanceKm = calculatedDist
                                 )
 
                             EmergencyAlertActivity.launchAlert(
                                 context = applicationContext,
                                 request = req,
-                                distanceKm = null
+                                distanceKm = calculatedDist
                             )
 
                         } catch (e: Exception) {
@@ -246,6 +260,37 @@ class BloodAlertForegroundService : Service() {
             "blood_alert_background_service_channel"
 
         private const val MAX_NOTIFIED_IDS = 500
+
+        fun recordOwnCreatedRequest(context: Context, requestId: String) {
+            try {
+                val prefs = context.getSharedPreferences("blood_alert_service_prefs", Context.MODE_PRIVATE)
+                val ownSet = prefs.getStringSet("own_created_req_ids", mutableSetOf())?.toMutableSet() ?: mutableSetOf()
+                ownSet.add(requestId)
+
+                val notifiedSet = prefs.getStringSet("notified_req_ids", mutableSetOf())?.toMutableSet() ?: mutableSetOf()
+                notifiedSet.add(requestId)
+
+                prefs.edit()
+                    .putStringSet("own_created_req_ids", ownSet)
+                    .putStringSet("notified_req_ids", notifiedSet)
+                    .apply()
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to record own created request: ${e.message}")
+            }
+        }
+
+        fun saveUserLocation(context: Context, lat: Double, lon: Double) {
+            try {
+                val prefs = context.getSharedPreferences("user_location_prefs", Context.MODE_PRIVATE)
+                prefs.edit()
+                    .putFloat("last_lat", lat.toFloat())
+                    .putFloat("last_lon", lon.toFloat())
+                    .putLong("last_time", System.currentTimeMillis())
+                    .apply()
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to save user location: ${e.message}")
+            }
+        }
 
         fun startService(context: Context) {
             try {

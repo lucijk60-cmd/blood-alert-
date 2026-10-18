@@ -8,11 +8,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import com.example.MainActivity
-import com.example.R
 import com.example.data.model.BloodRequest
 import com.example.ui.alert.EmergencyAlertActivity
 import java.net.URLEncoder
@@ -30,7 +30,7 @@ object EmergencyNotificationHelper {
                 enableLights(true)
                 lightColor = android.graphics.Color.RED
                 enableVibration(true)
-                vibrationPattern = longArrayOf(0, 500, 200, 500, 200, 800)
+                vibrationPattern = longArrayOf(0, 600, 250, 600, 250, 900)
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
             }
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -43,18 +43,23 @@ object EmergencyNotificationHelper {
         request: BloodRequest,
         distanceKm: Double? = null
     ) {
-        // Trigger emergency sound and vibration buzzer
-        EmergencySoundHelper.playEmergencyAlarm(context)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(
-                    context,
-                    android.Manifest.permission.POST_NOTIFICATIONS
-                ) != PackageManager.PERMISSION_GRANTED
-            ) {
-                return
-            }
+        // 1. Wake device screen and CPU
+        try {
+            val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            @Suppress("DEPRECATION")
+            val wakeLock = powerManager?.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                        PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                        PowerManager.ON_AFTER_RELEASE,
+                "BloodAlert:EmergencyNotificationWakeLock"
+            )
+            wakeLock?.acquire(8000L)
+        } catch (e: Exception) {
+            Log.w("EmergencyNotificationHelper", "WakeLock acquire failed: ${e.message}")
         }
+
+        // 2. Play emergency alarm tone and buzzer
+        EmergencySoundHelper.playEmergencyAlarm(context)
 
         val distanceInfo = if (distanceKm != null) " (${GeoUtils.formatDistanceBengali(distanceKm)} দূরে)" else ""
         val bagsText = GeoUtils.toBengaliNumber(request.bagsCount)
@@ -63,7 +68,9 @@ object EmergencyNotificationHelper {
 
         // Full-screen Intent: immediately displays the Emergency Alert Dialog over whatever app the user is in
         val alertScreenIntent = Intent(context, EmergencyAlertActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
             putExtra("EXTRA_REQ_ID", request.requestId)
             putExtra("EXTRA_PATIENT_NAME", request.patientName)
             putExtra("EXTRA_BLOOD_GROUP", request.bloodGroup)
@@ -115,16 +122,30 @@ object EmergencyNotificationHelper {
             )
             .build()
 
-        try {
-            NotificationManagerCompat.from(context).notify(
-                request.requestId.hashCode(),
-                notification
-            )
-        } catch (e: SecurityException) {
-            // Missing permission on runtime
+        // Post notification if permission granted
+        var canPost = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(
+                    context,
+                    android.Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                canPost = false
+            }
         }
 
-        // Directly launch the screen alert window over any app
+        if (canPost) {
+            try {
+                NotificationManagerCompat.from(context).notify(
+                    request.requestId.hashCode(),
+                    notification
+                )
+            } catch (e: Exception) {
+                Log.w("EmergencyNotificationHelper", "Notification post failed: ${e.message}")
+            }
+        }
+
+        // 3. Directly launch the screen alert window over any app
         EmergencyAlertActivity.launchAlert(context, request, distanceKm)
     }
 }

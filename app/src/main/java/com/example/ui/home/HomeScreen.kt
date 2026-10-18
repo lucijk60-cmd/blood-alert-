@@ -2,8 +2,11 @@ package com.example.ui.home
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -119,6 +122,16 @@ fun HomeScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasNotificationPermission = granted
+    }
+
+    var canDrawOverlays by remember {
+        mutableStateOf(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Settings.canDrawOverlays(context)
+            } else {
+                true
+            }
+        )
     }
 
     // Filtered requests list
@@ -326,6 +339,71 @@ fun HomeScreen(
                     .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // Direct Screen Overlay Alert Permission Status
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (canDrawOverlays) Color(0xFFF0FDF4) else Color(0xFFFEF2F2)
+                    ),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        if (canDrawOverlays) Color(0xFFBBF7D0) else Color(0xFFFECACA)
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = if (canDrawOverlays) Icons.Default.CheckCircle else Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = if (canDrawOverlays) Color(0xFF16A34A) else Color(0xFFDC2626),
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = if (canDrawOverlays) "সরাসরি ফুল-স্ক্রিন অ্যালার্ট চালু আছে 📱" else "সরাসরি ফুল-স্ক্রিন অ্যালার্ট অনুমতি প্রয়োজন",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (canDrawOverlays) Color(0xFF15803D) else Color(0xFF991B1B)
+                                )
+                                Text(
+                                    text = if (canDrawOverlays) "টিকটক বা অন্য অ্যাপ চালানো কিংবা লক স্ক্রিনে সরাসরি অ্যালার্ট ভেসে উঠবে" else "অন্য অ্যাপ ব্যবহারের সময় বা ফোন লক থাকলে সরাসরি ভেসে ওঠার অনুমতি দিন",
+                                    fontSize = 11.sp,
+                                    color = if (canDrawOverlays) Color(0xFF166534) else Color(0xFF7F1D1D)
+                                )
+                            }
+                        }
+
+                        if (!canDrawOverlays && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            Button(
+                                onClick = {
+                                    val intent = Intent(
+                                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                        Uri.parse("package:${context.packageName}")
+                                    )
+                                    intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                                    context.startActivity(intent)
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text("অনুমতি দিন", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
                 // Notification status
                 Card(
                     modifier = Modifier.fillMaxWidth(),

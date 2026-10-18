@@ -167,7 +167,7 @@ fun MainApp() {
         val profile by repository.observeUserProfile(uid).collectAsState(initial = null)
         val activeRequests by repository.observeActiveRequests().collectAsState(initial = emptyList())
 
-        // 30-km Emergency Notification Trigger (prevents duplicate alerts)
+        // 30-km Emergency Notification Trigger (prevents duplicate alerts & excludes own requests)
         val notifiedRequestIds = remember { mutableSetOf<String>() }
         LaunchedEffect(activeRequests, userLat, userLon, profile) {
             val donorLat = userLat
@@ -175,9 +175,16 @@ fun MainApp() {
             val notificationsOn = profile?.notificationsEnabled ?: true
             val isAvailable = profile?.isAvailableDonor ?: true
 
+            val servicePrefs = context.getSharedPreferences("blood_alert_service_prefs", Context.MODE_PRIVATE)
+            val ownCreatedIds = servicePrefs.getStringSet("own_created_req_ids", emptySet()) ?: emptySet()
+
             if (donorLat != null && donorLon != null && notificationsOn && isAvailable) {
                 for (req in activeRequests) {
-                    if (req.userId != uid && !notifiedRequestIds.contains(req.requestId)) {
+                    val isOwnRequest = req.userId == uid ||
+                            (currentEmail != null && req.userId.equals(currentEmail, ignoreCase = true)) ||
+                            ownCreatedIds.contains(req.requestId)
+
+                    if (!isOwnRequest && !notifiedRequestIds.contains(req.requestId)) {
                         if (req.latitude != null && req.longitude != null) {
                             val dist = GeoUtils.calculateDistanceKm(
                                 donorLat, donorLon, req.latitude, req.longitude
@@ -399,6 +406,7 @@ private fun fetchLocation(context: Context, onLocation: (Double, Double) -> Unit
         client.lastLocation.addOnSuccessListener { loc: Location? ->
             if (loc != null) {
                 onLocation(loc.latitude, loc.longitude)
+                com.example.service.BloodAlertForegroundService.saveUserLocation(context, loc.latitude, loc.longitude)
             }
         }
     } catch (e: SecurityException) {

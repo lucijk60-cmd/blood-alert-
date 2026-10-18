@@ -1,8 +1,12 @@
 package com.example.util
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.media.ToneGenerator
+import android.net.Uri
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -12,11 +16,18 @@ import android.util.Log
 object EmergencySoundHelper {
     private const val TAG = "EmergencySoundHelper"
 
+    private var activeRingtone: Ringtone? = null
+    private var activeToneGenerator: ToneGenerator? = null
+    private var activeVibrator: Vibrator? = null
+
     /**
      * Plays emergency buzzer/tone and triggers vibration pulse,
      * matching the urgent mobile alert style.
      */
+    @Synchronized
     fun playEmergencyAlarm(context: Context) {
+        stopEmergencyAlarm()
+
         // 1. Trigger urgent vibration pattern
         try {
             val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -26,8 +37,9 @@ object EmergencySoundHelper {
                 @Suppress("DEPRECATION")
                 context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
             }
+            activeVibrator = vibrator
 
-            val pattern = longArrayOf(0, 500, 200, 500, 200, 800)
+            val pattern = longArrayOf(0, 600, 250, 600, 250, 900)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 vibrator?.vibrate(VibrationEffect.createWaveform(pattern, -1))
             } else {
@@ -38,17 +50,72 @@ object EmergencySoundHelper {
             Log.w(TAG, "Vibration failed: ${e.message}")
         }
 
-        // 2. Play emergency alert audio tone
+        // 2. Play emergency alert audio
+        try {
+            var alarmUri: Uri? = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            if (alarmUri == null) {
+                alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            }
+            if (alarmUri == null) {
+                alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+            }
+
+            if (alarmUri != null) {
+                val ringtone = RingtoneManager.getRingtone(context.applicationContext, alarmUri)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    ringtone?.audioAttributes = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                }
+                ringtone?.play()
+                activeRingtone = ringtone
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Ringtone playback failed: ${e.message}")
+        }
+
+        // Backup tone generator for distinctive CDMA emergency tone
         try {
             val toneGenerator = ToneGenerator(AudioManager.STREAM_ALARM, 100)
-            toneGenerator.startTone(ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK, 1500)
+            toneGenerator.startTone(ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK, 1800)
+            activeToneGenerator = toneGenerator
         } catch (e: Exception) {
             try {
                 val toneGenerator = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 100)
-                toneGenerator.startTone(ToneGenerator.TONE_PROP_BEEP2, 1000)
+                toneGenerator.startTone(ToneGenerator.TONE_PROP_BEEP2, 1200)
+                activeToneGenerator = toneGenerator
             } catch (ex: Exception) {
                 Log.w(TAG, "Tone playback failed: ${ex.message}")
             }
+        }
+    }
+
+    /**
+     * Stops the emergency alarm sound and vibration immediately.
+     */
+    @Synchronized
+    fun stopEmergencyAlarm() {
+        try {
+            activeRingtone?.stop()
+            activeRingtone = null
+        } catch (e: Exception) {
+            Log.w(TAG, "Error stopping ringtone: ${e.message}")
+        }
+
+        try {
+            activeToneGenerator?.stopTone()
+            activeToneGenerator?.release()
+            activeToneGenerator = null
+        } catch (e: Exception) {
+            Log.w(TAG, "Error stopping tone generator: ${e.message}")
+        }
+
+        try {
+            activeVibrator?.cancel()
+            activeVibrator = null
+        } catch (e: Exception) {
+            Log.w(TAG, "Error stopping vibrator: ${e.message}")
         }
     }
 }

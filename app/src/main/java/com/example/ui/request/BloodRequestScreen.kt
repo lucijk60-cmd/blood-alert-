@@ -494,12 +494,8 @@ fun BloodRequestScreen(
                                     Toast.LENGTH_LONG
                                 ).show()
 
-                                // Trigger emergency notification preview on device
-                                EmergencyNotificationHelper.sendEmergencyAlertNotification(
-                                    context = context,
-                                    request = request.copy(requestId = reqId),
-                                    distanceKm = null
-                                )
+                                // Record that this device created this request so it does not alert the poster
+                                com.example.service.BloodAlertForegroundService.recordOwnCreatedRequest(context, reqId)
 
                                 onRequestSubmitted()
                             }.onFailure { err ->

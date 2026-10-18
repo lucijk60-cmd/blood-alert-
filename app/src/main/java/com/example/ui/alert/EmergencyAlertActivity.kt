@@ -1,16 +1,22 @@
 package com.example.ui.alert
 
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import com.example.data.model.BloodRequest
@@ -19,14 +25,35 @@ import com.example.util.EmergencySoundHelper
 
 class EmergencyAlertActivity : ComponentActivity() {
 
+    private var wakeLock: PowerManager.WakeLock? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Ensure activity wakes up device and displays over lock screen / other apps
+        // 1. Wake up device screen from sleep / lock
+        try {
+            val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            @Suppress("DEPRECATION")
+            wakeLock = powerManager?.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                        PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                        PowerManager.ON_AFTER_RELEASE,
+                "BloodAlert:EmergencyWakeLock"
+            )?.apply {
+                acquire(15000L) // 15 seconds
+            }
+        } catch (e: Exception) {
+            Log.w("EmergencyAlertActivity", "WakeLock acquire failed: ${e.message}")
+        }
+
+        // 2. Ensure activity displays over lock screen & turns screen on
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
+            val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+            keyguardManager?.requestDismissKeyguard(this, null)
         }
+
         @Suppress("DEPRECATION")
         window.addFlags(
             WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
@@ -36,10 +63,10 @@ class EmergencyAlertActivity : ComponentActivity() {
         )
 
         val reqId = intent.getStringExtra("EXTRA_REQ_ID") ?: "alert_${System.currentTimeMillis()}"
-        val patientName = intent.getStringExtra("EXTRA_PATIENT_NAME") ?: "রোগী"
+        val patientName = intent.getStringExtra("EXTRA_PATIENT_NAME") ?: "জরুরি রোগী"
         val bloodGroup = intent.getStringExtra("EXTRA_BLOOD_GROUP") ?: "O+"
         val bagsCount = intent.getLongExtra("EXTRA_BAGS_COUNT", 1L)
-        val locationName = intent.getStringExtra("EXTRA_LOCATION_NAME") ?: "জরুরি বিভাগ"
+        val locationName = intent.getStringExtra("EXTRA_LOCATION_NAME") ?: "জরুরি বিভাগ / হাসপাতাল"
         val whatsappNumber = intent.getStringExtra("EXTRA_WHATSAPP") ?: ""
         val reason = intent.getStringExtra("EXTRA_REASON")
         val distanceKm = if (intent.hasExtra("EXTRA_DISTANCE_KM")) intent.getDoubleExtra("EXTRA_DISTANCE_KM", 0.0) else null
@@ -54,7 +81,7 @@ class EmergencyAlertActivity : ComponentActivity() {
             reason = reason
         )
 
-        // Trigger alarm siren and vibration
+        // 3. Trigger emergency siren sound & vibration
         EmergencySoundHelper.playEmergencyAlarm(this)
 
         setContent {
@@ -62,18 +89,38 @@ class EmergencyAlertActivity : ComponentActivity() {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0x99000000))
+                        .background(Color(0xCC000000))
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .clickable {
+                            EmergencySoundHelper.stopEmergencyAlarm()
+                            finish()
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
-                    EmergencyAlertPopupDialog(
+                    EmergencyAlertCard(
                         request = bloodRequest,
                         distanceKm = distanceKm,
                         onDismiss = {
+                            EmergencySoundHelper.stopEmergencyAlarm()
                             finish()
                         }
                     )
                 }
             }
         }
+    }
+
+    override fun onDestroy() {
+        EmergencySoundHelper.stopEmergencyAlarm()
+        try {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+            }
+        } catch (e: Exception) {
+            Log.w("EmergencyAlertActivity", "WakeLock release error: ${e.message}")
+        }
+        super.onDestroy()
     }
 
     companion object {
@@ -98,8 +145,7 @@ class EmergencyAlertActivity : ComponentActivity() {
             try {
                 context.startActivity(intent)
             } catch (e: Exception) {
-                // If direct activity launch from background is restricted by Android OS version,
-                // the full-screen intent in notification handles it automatically!
+                Log.w("EmergencyAlertActivity", "Direct activity start failed: ${e.message}")
             }
         }
     }
