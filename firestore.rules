@@ -51,7 +51,8 @@ service cloud.firestore {
              (!('longitude' in data) || data.longitude == null || data.longitude is number) &&
              (!('hasLocation' in data) || data.hasLocation == null || data.hasLocation is bool) &&
              (!('locationName' in data) || data.locationName == null || (data.locationName is string && data.locationName.size() <= 100)) &&
-             (!('notificationsEnabled' in data) || data.notificationsEnabled == null || data.notificationsEnabled is bool);
+             (!('notificationsEnabled' in data) || data.notificationsEnabled == null || data.notificationsEnabled is bool) &&
+             (!('fcmToken' in data) || data.fcmToken == null || (data.fcmToken is string && data.fcmToken.size() <= 500));
     }
 
     // Validation helper for BloodRequest

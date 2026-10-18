@@ -18,6 +18,7 @@ data class UserProfile(
     val hasLocation: Boolean = false,
     val locationName: String? = null,
     val notificationsEnabled: Boolean = true,
+    val fcmToken: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -34,6 +35,7 @@ data class UserProfile(
         latitude?.let { map["latitude"] = it }
         longitude?.let { map["longitude"] = it }
         locationName?.let { map["locationName"] = it }
+        fcmToken?.let { map["fcmToken"] = it }
         return map
     }
 }

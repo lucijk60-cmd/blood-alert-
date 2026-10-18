@@ -15,6 +15,7 @@
         "hasLocation": { "type": "boolean", "description": "Whether coordinates are available" },
         "locationName": { "type": "string", "description": "District or area name" },
         "notificationsEnabled": { "type": "boolean", "description": "Whether notifications are enabled" },
+        "fcmToken": { "type": "string", "description": "FCM device registration token for push alerts" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp via serverTimestamp()" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Update timestamp via serverTimestamp()" }
       },
