@@ -12,28 +12,56 @@ import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
-import com.example.R
 import com.example.data.model.BloodRequest
-import com.example.ui.alert.EmergencyAlertActivity
 import com.example.util.EmergencyNotificationHelper
-import com.example.util.EmergencySoundHelper
+import com.example.util.GeoUtils
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentChange
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.ListenerRegistration
 
+/**
+ * 24/7 Foreground Service that monitors Firestore in real-time for urgent blood requests.
+ * Implements strict 5-Priority requirements:
+ * 1. RequestId-based atomic deduplication (Firestore ADDED vs MODIFIED, FCM coordination, old request seeding).
+ * 2. 30 km radius filtering with rigorous coordinate validation (no blind alerting on missing coordinates).
+ * 3. Android 10-14 background activity and full-screen intent compliance via EmergencyNotificationHelper.
+ * 4. User session-aware listener lifecycle (attaches on login, detaches on logout, excludes own requests).
+ * 5. Coordinated audio/vibration without duplicate sounds and reliable foreground execution.
+ */
 class BloodAlertForegroundService : Service() {
 
     private var firestoreListener: ListenerRegistration? = null
-
-    private val prefsName = "blood_alert_service_prefs"
-    private val keyNotifiedIds = "notified_req_ids"
+    private var authListener: FirebaseAuth.AuthStateListener? = null
+    private var currentObservedUid: String? = null
+    private var isInitialSnapshot = true
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         createServiceNotificationChannel()
+        EmergencyNotificationHelper.createNotificationChannel(applicationContext)
+
+        // Setup Auth state listener to strictly guard against unauthenticated listeners
+        authListener = FirebaseAuth.AuthStateListener { auth ->
+            val user = auth.currentUser
+            if (user == null) {
+                Log.d(TAG, "ইউজার লগইন করা নেই। ফায়ারস্টোর লিসনার বন্ধ করা হলো।")
+                stopFirestoreListener()
+                currentObservedUid = null
+            } else {
+                if (user.uid != currentObservedUid) {
+                    Log.d(TAG, "ইউজার সেশন সনাক্ত করা হয়েছে: ${user.uid}। নতুন লিসনার শুরু হচ্ছে।")
+                    stopFirestoreListener()
+                    currentObservedUid = user.uid
+                    isInitialSnapshot = true
+                    startFirestoreRealtimeListener(user.uid)
+                }
+            }
+        }
+        FirebaseAuth.getInstance().addAuthStateListener(authListener!!)
     }
 
     override fun onStartCommand(
@@ -46,7 +74,12 @@ class BloodAlertForegroundService : Service() {
             buildServiceNotification()
         )
 
-        startFirestoreRealtimeListener()
+        val user = FirebaseAuth.getInstance().currentUser
+        if (user != null && firestoreListener == null) {
+            currentObservedUid = user.uid
+            isInitialSnapshot = true
+            startFirestoreRealtimeListener(user.uid)
+        }
 
         return START_STICKY
     }
@@ -58,62 +91,40 @@ class BloodAlertForegroundService : Service() {
                 "ব্লাড ডোনার অ্যালার্ট মনিটর",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description =
-                    "জরুরি রক্তের আবেদন পর্যবেক্ষণ ও অ্যালার্ট সেবা।"
+                description = "জরুরি রক্তের আবেদন পর্যবেক্ষণ ও সার্বক্ষণিক অ্যালার্ট সেবা।"
                 setShowBadge(false)
             }
 
-            val manager =
-                getSystemService(Context.NOTIFICATION_SERVICE)
-                        as NotificationManager
-
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.createNotificationChannel(channel)
         }
     }
 
     private fun buildServiceNotification(): Notification {
-        val openAppIntent = Intent(
-            this,
-            MainActivity::class.java
-        ).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+        val openAppIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
 
         val pendingIntent = PendingIntent.getActivity(
             this,
             0,
             openAppIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or
-                    PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        return NotificationCompat.Builder(
-            this,
-            SERVICE_CHANNEL_ID
-        )
+        return NotificationCompat.Builder(this, SERVICE_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle("ব্লাড ডোনার অ্যালার্ট সার্ভিস সক্রিয় 🩸")
-            .setContentText(
-                "জরুরি রক্তের আবেদনের জন্য পর্যবেক্ষণ চলছে।"
-            )
+            .setContentTitle("ব্লাড ডোনার অ্যালার্ট মনিটর সক্রিয় 🩸")
+            .setContentText("জরুরি রক্তের আবেদনের জন্য সার্বক্ষণিক পর্যবেক্ষণ চলছে।")
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
             .setContentIntent(pendingIntent)
             .build()
     }
 
-    private fun startFirestoreRealtimeListener() {
+    @Synchronized
+    private fun startFirestoreRealtimeListener(uid: String) {
         if (firestoreListener != null) return
-
-        val currentUid =
-            FirebaseAuth.getInstance().currentUser?.uid
-
-        if (currentUid == null) {
-            Log.w(TAG, "ব্যবহারকারী লগইন করা নেই।")
-            stopSelf()
-            return
-        }
 
         try {
             val db = FirebaseFirestore.getInstance()
@@ -123,21 +134,42 @@ class BloodAlertForegroundService : Service() {
                 .addSnapshotListener { snapshots, error ->
 
                     if (error != null) {
-                        Log.e(
-                            TAG,
-                            "Firestore listener error",
-                            error
-                        )
+                        Log.e(TAG, "Firestore listener error: ${error.code} - ${error.message}", error)
+                        if (error.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                            stopFirestoreListener()
+                        }
                         return@addSnapshotListener
                     }
 
                     if (snapshots == null) return@addSnapshotListener
 
-                    for (dc in snapshots.documentChanges) {
+                    val currentTimeMillis = System.currentTimeMillis()
+                    // 15-minute threshold for recent requests on initial load
+                    val recentThresholdMillis = 15 * 60 * 1000L
 
-                        // Only process newly added documents.
-                        // Existing documents and edits won't trigger
-                        // another emergency alarm.
+                    // Handle Initial Snapshot Load:
+                    // Prevent old requests from blasting alerts upon service/app restart.
+                    if (isInitialSnapshot) {
+                        isInitialSnapshot = false
+                        for (doc in snapshots.documents) {
+                            try {
+                                val req = doc.toObject(BloodRequest::class.java)?.copy(requestId = doc.id)
+                                if (req != null && req.requestId.isNotBlank()) {
+                                    val createdAtMillis = req.createdAt?.toDate()?.time
+                                    val isRecent = createdAtMillis != null && (currentTimeMillis - createdAtMillis) <= recentThresholdMillis
+
+                                    // If old request (>15 min), seed into notified IDs so it never triggers alarms
+                                    if (!isRecent) {
+                                        markRequestAsSeenSilently(applicationContext, req.requestId)
+                                    }
+                                }
+                            } catch (_: Exception) {}
+                        }
+                    }
+
+                    for (dc in snapshots.documentChanges) {
+                        // Priority 1: Strictly process newly ADDED documents.
+                        // MODIFIED and REMOVED events must never re-trigger emergency alarms.
                         if (dc.type != DocumentChange.Type.ADDED) {
                             continue
                         }
@@ -147,138 +179,185 @@ class BloodAlertForegroundService : Service() {
                                 .toObject(BloodRequest::class.java)
                                 .copy(requestId = dc.document.id)
 
-                            // Ignore invalid IDs and own requests
                             if (req.requestId.isBlank()) continue
-                            if (req.userId == currentUid) continue
 
-                            val ownCreatedIds = getSharedPreferences(prefsName, Context.MODE_PRIVATE)
-                                .getStringSet("own_created_req_ids", emptySet()) ?: emptySet()
-                            if (req.requestId in ownCreatedIds) continue
+                            // Priority 4: Exclude the creator (never alert the user who posted the request)
+                            if (req.userId == uid) {
+                                Log.d(TAG, "নিজের আবেদন (${req.requestId}), অ্যালার্ট বাতিল করা হলো।")
+                                continue
+                            }
 
-                            // 30 km radius check
+                            val ownCreatedIds = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                                .getStringSet(KEY_OWN_CREATED_IDS, emptySet()) ?: emptySet()
+                            if (req.requestId in ownCreatedIds) {
+                                Log.d(TAG, "এই ডিভাইস থেকে পোস্ট করা আবেদন (${req.requestId}), অ্যালার্ট বাতিল করা হলো।")
+                                continue
+                            }
+
+                            // Priority 2: Coordinate validation & 30 km radius check
+                            // Do NOT alert everyone blindly if coordinates are missing or invalid!
                             val locPrefs = getSharedPreferences("user_location_prefs", Context.MODE_PRIVATE)
                             val savedLat = if (locPrefs.contains("last_lat")) locPrefs.getFloat("last_lat", 0f).toDouble() else null
                             val savedLon = if (locPrefs.contains("last_lon")) locPrefs.getFloat("last_lon", 0f).toDouble() else null
-                            var calculatedDist: Double? = null
-                            if (savedLat != null && savedLon != null && req.latitude != null && req.longitude != null) {
-                                calculatedDist = com.example.util.GeoUtils.calculateDistanceKm(savedLat, savedLon, req.latitude, req.longitude)
-                                if (calculatedDist > com.example.util.GeoUtils.ALERT_RADIUS_KM) {
-                                    Log.i(TAG, "Request is ${calculatedDist}km away (>30km). Alert skipped.")
+
+                            val isDonorLocationValid = isValidCoordinate(savedLat, savedLon)
+                            val isPatientLocationValid = isValidCoordinate(req.latitude, req.longitude)
+
+                            if (!isDonorLocationValid || !isPatientLocationValid) {
+                                Log.w(TAG, "অবস্থান অনুপলব্ধ বা ভুল (ডোনার: $savedLat, $savedLon; রোগী: ${req.latitude}, ${req.longitude})। ৩০ কিমি যাচাই অসম্ভব, অ্যালার্ট এড়িয়ে যাওয়া হলো।")
+                                continue
+                            }
+
+                            val calculatedDist = GeoUtils.calculateDistanceKm(
+                                savedLat!!,
+                                savedLon!!,
+                                req.latitude!!,
+                                req.longitude!!
+                            )
+
+                            if (calculatedDist > GeoUtils.ALERT_RADIUS_KM) {
+                                Log.i(TAG, "আবেদনটি ${calculatedDist} কিমি দূরে (>৩০ কিমি)। অ্যালার্ট বাদ দেওয়া হলো।")
+                                continue
+                            }
+
+                            // Blood compatibility check if donor profile cached
+                            val cachedBloodGroup = locPrefs.getString("cached_blood_group", null)
+                            if (!cachedBloodGroup.isNullOrBlank()) {
+                                if (!GeoUtils.isBloodCompatible(cachedBloodGroup, req.bloodGroup)) {
+                                    Log.d(TAG, "রক্তের গ্রুপ অসামঞ্জস্যপূর্ণ (ডোনার: $cachedBloodGroup, রোগী: ${req.bloodGroup})। অ্যালার্ট বাদ।")
                                     continue
                                 }
                             }
 
-                            // Atomically reserve this ID locally before displaying the alert
-                            if (!markRequestAsNotified(req.requestId)) {
+                            // Priority 1: Atomic reservation so neither Foreground Service, FCM, nor UI alerts twice
+                            if (!claimAlertNotification(applicationContext, req.requestId)) {
+                                Log.d(TAG, "আবেদন (${req.requestId}) ইতিমধ্যে অ্যালার্ট দেওয়া হয়েছে।")
                                 continue
                             }
 
                             Log.i(
                                 TAG,
-                                "New blood request within range: ${req.bloodGroup} for ${req.patientName}, dist: $calculatedDist km"
+                                "🚨 জরুরি রক্তের আবেদন পাঠানো হচ্ছে: ${req.bloodGroup} [${req.patientName}], দূরত্ব: $calculatedDist কিমি"
                             )
 
-                            EmergencySoundHelper.playEmergencyAlarm(
-                                applicationContext
-                            )
-
-                            EmergencyNotificationHelper
-                                .sendEmergencyAlertNotification(
-                                    context = applicationContext,
-                                    request = req,
-                                    distanceKm = calculatedDist
-                                )
-
-                            EmergencyAlertActivity.launchAlert(
+                            // Priority 3 & 5: Dispatch emergency notification & coordinated alert
+                            EmergencyNotificationHelper.sendEmergencyAlertNotification(
                                 context = applicationContext,
                                 request = req,
                                 distanceKm = calculatedDist
                             )
 
                         } catch (e: Exception) {
-                            Log.e(
-                                TAG,
-                                "Failed to process blood request",
-                                e
-                            )
+                            Log.e(TAG, "রক্তের আবেদন প্রসেস করতে ব্যর্থ", e)
                         }
                     }
                 }
 
         } catch (e: Exception) {
-            Log.e(
-                TAG,
-                "Failed to start Firestore listener",
-                e
-            )
+            Log.e(TAG, "ফায়ারস্টোর লিসনার যুক্ত করতে ব্যর্থ", e)
         }
     }
 
     @Synchronized
-    private fun markRequestAsNotified(
-        requestId: String
-    ): Boolean {
-        if (requestId.isBlank()) return false
-
-        val prefs = getSharedPreferences(
-            prefsName,
-            Context.MODE_PRIVATE
-        )
-
-        val ids = prefs.getStringSet(
-            keyNotifiedIds,
-            emptySet()
-        )?.toMutableSet() ?: mutableSetOf()
-
-        if (requestId in ids) return false
-
-        ids.add(requestId)
-
-        // Keep the most recent 500 IDs to avoid unlimited growth.
-        val limitedIds = ids.toList()
-            .takeLast(MAX_NOTIFIED_IDS)
-            .toSet()
-
-        // Commit synchronously before showing the alert.
-        return prefs.edit()
-            .putStringSet(keyNotifiedIds, limitedIds)
-            .commit()
+    private fun stopFirestoreListener() {
+        try {
+            firestoreListener?.remove()
+        } catch (_: Exception) {}
+        firestoreListener = null
     }
 
     override fun onDestroy() {
-        firestoreListener?.remove()
-        firestoreListener = null
+        authListener?.let { FirebaseAuth.getInstance().removeAuthStateListener(it) }
+        authListener = null
+        stopFirestoreListener()
         super.onDestroy()
     }
 
     companion object {
         private const val TAG = "BloodAlertService"
-
         private const val SERVICE_NOTIFICATION_ID = 9001
+        private const val SERVICE_CHANNEL_ID = "blood_alert_background_service_channel"
 
-        private const val SERVICE_CHANNEL_ID =
-            "blood_alert_background_service_channel"
-
+        const val PREFS_NAME = "blood_alert_service_prefs"
+        const val KEY_NOTIFIED_IDS = "notified_req_ids"
+        const val KEY_OWN_CREATED_IDS = "own_created_req_ids"
         private const val MAX_NOTIFIED_IDS = 500
 
-        fun recordOwnCreatedRequest(context: Context, requestId: String) {
+        /**
+         * Validates GPS coordinate to prevent Null Island (0.0, 0.0), NaNs, or out-of-range values.
+         */
+        fun isValidCoordinate(lat: Double?, lon: Double?): Boolean {
+            if (lat == null || lon == null) return false
+            if (lat.isNaN() || lon.isNaN() || lat.isInfinite() || lon.isInfinite()) return false
+            if (lat == 0.0 && lon == 0.0) return false // Null island
+            return lat in -90.0..90.0 && lon in -180.0..180.0
+        }
+
+        /**
+         * Atomically claims a request ID for alert display.
+         * Returns true if newly claimed, false if already notified or claimed by FCM/Service.
+         */
+        @Synchronized
+        fun claimAlertNotification(context: Context, requestId: String): Boolean {
+            if (requestId.isBlank()) return false
             try {
-                val prefs = context.getSharedPreferences("blood_alert_service_prefs", Context.MODE_PRIVATE)
-                val ownSet = prefs.getStringSet("own_created_req_ids", mutableSetOf())?.toMutableSet() ?: mutableSetOf()
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val ids = prefs.getStringSet(KEY_NOTIFIED_IDS, emptySet())?.toMutableSet() ?: mutableSetOf()
+
+                if (requestId in ids) return false
+
+                ids.add(requestId)
+                val limited = ids.toList().takeLast(MAX_NOTIFIED_IDS).toSet()
+                return prefs.edit().putStringSet(KEY_NOTIFIED_IDS, limited).commit()
+            } catch (e: Exception) {
+                Log.w(TAG, "Error claiming notification: ${e.message}")
+                return true
+            }
+        }
+
+        /**
+         * Marks a request ID as seen without alerting (used on initial snapshot load for old requests).
+         */
+        @Synchronized
+        fun markRequestAsSeenSilently(context: Context, requestId: String) {
+            if (requestId.isBlank()) return
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val ids = prefs.getStringSet(KEY_NOTIFIED_IDS, emptySet())?.toMutableSet() ?: mutableSetOf()
+                if (requestId !in ids) {
+                    ids.add(requestId)
+                    val limited = ids.toList().takeLast(MAX_NOTIFIED_IDS).toSet()
+                    prefs.edit().putStringSet(KEY_NOTIFIED_IDS, limited).commit()
+                }
+            } catch (_: Exception) {}
+        }
+
+        /**
+         * Records that this user/device created a request so it will never alert the author.
+         */
+        @Synchronized
+        fun recordOwnCreatedRequest(context: Context, requestId: String) {
+            if (requestId.isBlank()) return
+            try {
+                val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val ownSet = prefs.getStringSet(KEY_OWN_CREATED_IDS, emptySet())?.toMutableSet() ?: mutableSetOf()
                 ownSet.add(requestId)
 
-                val notifiedSet = prefs.getStringSet("notified_req_ids", mutableSetOf())?.toMutableSet() ?: mutableSetOf()
+                val notifiedSet = prefs.getStringSet(KEY_NOTIFIED_IDS, emptySet())?.toMutableSet() ?: mutableSetOf()
                 notifiedSet.add(requestId)
 
                 prefs.edit()
-                    .putStringSet("own_created_req_ids", ownSet)
-                    .putStringSet("notified_req_ids", notifiedSet)
-                    .apply()
+                    .putStringSet(KEY_OWN_CREATED_IDS, ownSet)
+                    .putStringSet(KEY_NOTIFIED_IDS, notifiedSet)
+                    .commit()
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to record own created request: ${e.message}")
             }
         }
 
+        /**
+         * Saves current GPS coordinates for accurate 30km radius background filtering.
+         */
         fun saveUserLocation(context: Context, lat: Double, lon: Double) {
             try {
                 val prefs = context.getSharedPreferences("user_location_prefs", Context.MODE_PRIVATE)
@@ -292,25 +371,30 @@ class BloodAlertForegroundService : Service() {
             }
         }
 
+        /**
+         * Caches donor profile details (blood group, availability) for background checks.
+         */
+        fun saveDonorProfileCache(context: Context, bloodGroup: String?, isAvailable: Boolean) {
+            try {
+                val prefs = context.getSharedPreferences("user_location_prefs", Context.MODE_PRIVATE)
+                val editor = prefs.edit().putBoolean("cached_is_available", isAvailable)
+                if (bloodGroup != null) {
+                    editor.putString("cached_blood_group", bloodGroup)
+                }
+                editor.apply()
+            } catch (_: Exception) {}
+        }
+
         fun startService(context: Context) {
             try {
-                val intent = Intent(
-                    context,
-                    BloodAlertForegroundService::class.java
-                )
-
+                val intent = Intent(context, BloodAlertForegroundService::class.java)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(intent)
                 } else {
                     context.startService(intent)
                 }
-
             } catch (e: Exception) {
-                Log.e(
-                    TAG,
-                    "Cannot start foreground service",
-                    e
-                )
+                Log.e(TAG, "Cannot start foreground service", e)
             }
         }
     }

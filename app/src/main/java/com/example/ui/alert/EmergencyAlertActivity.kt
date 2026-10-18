@@ -16,6 +16,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -23,9 +26,15 @@ import com.example.data.model.BloodRequest
 import com.example.ui.theme.MyApplicationTheme
 import com.example.util.EmergencySoundHelper
 
+/**
+ * Full-screen Emergency Alert Activity displayed directly over lock screen or other apps.
+ * Utilizes WindowManager flags and KeyguardManager dismiss for maximum urgency.
+ */
 class EmergencyAlertActivity : ComponentActivity() {
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var currentRequest by mutableStateOf<BloodRequest?>(null)
+    private var currentDistanceKm by mutableStateOf<Double?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -62,27 +71,12 @@ class EmergencyAlertActivity : ComponentActivity() {
                     WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
         )
 
-        val reqId = intent.getStringExtra("EXTRA_REQ_ID") ?: "alert_${System.currentTimeMillis()}"
-        val patientName = intent.getStringExtra("EXTRA_PATIENT_NAME") ?: "জরুরি রোগী"
-        val bloodGroup = intent.getStringExtra("EXTRA_BLOOD_GROUP") ?: "O+"
-        val bagsCount = intent.getLongExtra("EXTRA_BAGS_COUNT", 1L)
-        val locationName = intent.getStringExtra("EXTRA_LOCATION_NAME") ?: "জরুরি বিভাগ / হাসপাতাল"
-        val whatsappNumber = intent.getStringExtra("EXTRA_WHATSAPP") ?: ""
-        val reason = intent.getStringExtra("EXTRA_REASON")
-        val distanceKm = if (intent.hasExtra("EXTRA_DISTANCE_KM")) intent.getDoubleExtra("EXTRA_DISTANCE_KM", 0.0) else null
+        parseIntent(intent)
 
-        val bloodRequest = BloodRequest(
-            requestId = reqId,
-            patientName = patientName,
-            bloodGroup = bloodGroup,
-            bagsCount = bagsCount,
-            locationName = locationName,
-            whatsappNumber = whatsappNumber,
-            reason = reason
-        )
-
-        // 3. Trigger emergency siren sound & vibration
-        EmergencySoundHelper.playEmergencyAlarm(this)
+        // 3. Play emergency sound if not already playing
+        if (!EmergencySoundHelper.isAlarmPlaying()) {
+            EmergencySoundHelper.playEmergencyAlarm(this)
+        }
 
         setContent {
             MyApplicationTheme {
@@ -98,17 +92,47 @@ class EmergencyAlertActivity : ComponentActivity() {
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    EmergencyAlertCard(
-                        request = bloodRequest,
-                        distanceKm = distanceKm,
-                        onDismiss = {
-                            EmergencySoundHelper.stopEmergencyAlarm()
-                            finish()
-                        }
-                    )
+                    currentRequest?.let { req ->
+                        EmergencyAlertCard(
+                            request = req,
+                            distanceKm = currentDistanceKm,
+                            onDismiss = {
+                                EmergencySoundHelper.stopEmergencyAlarm()
+                                finish()
+                            }
+                        )
+                    }
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        parseIntent(intent)
+    }
+
+    private fun parseIntent(intent: Intent) {
+        val reqId = intent.getStringExtra("EXTRA_REQ_ID") ?: "alert_${System.currentTimeMillis()}"
+        val patientName = intent.getStringExtra("EXTRA_PATIENT_NAME") ?: "জরুরি রোগী"
+        val bloodGroup = intent.getStringExtra("EXTRA_BLOOD_GROUP") ?: "O+"
+        val bagsCount = intent.getLongExtra("EXTRA_BAGS_COUNT", 1L)
+        val locationName = intent.getStringExtra("EXTRA_LOCATION_NAME") ?: "জরুরি বিভাগ / হাসপাতাল"
+        val whatsappNumber = intent.getStringExtra("EXTRA_WHATSAPP") ?: ""
+        val reason = intent.getStringExtra("EXTRA_REASON")
+        val dist = if (intent.hasExtra("EXTRA_DISTANCE_KM")) intent.getDoubleExtra("EXTRA_DISTANCE_KM", 0.0) else null
+
+        currentRequest = BloodRequest(
+            requestId = reqId,
+            patientName = patientName,
+            bloodGroup = bloodGroup,
+            bagsCount = bagsCount,
+            locationName = locationName,
+            whatsappNumber = whatsappNumber,
+            reason = reason
+        )
+        currentDistanceKm = dist
     }
 
     override fun onDestroy() {
@@ -121,32 +145,5 @@ class EmergencyAlertActivity : ComponentActivity() {
             Log.w("EmergencyAlertActivity", "WakeLock release error: ${e.message}")
         }
         super.onDestroy()
-    }
-
-    companion object {
-        fun launchAlert(
-            context: Context,
-            request: BloodRequest,
-            distanceKm: Double? = null
-        ) {
-            val intent = Intent(context, EmergencyAlertActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-                putExtra("EXTRA_REQ_ID", request.requestId)
-                putExtra("EXTRA_PATIENT_NAME", request.patientName)
-                putExtra("EXTRA_BLOOD_GROUP", request.bloodGroup)
-                putExtra("EXTRA_BAGS_COUNT", request.bagsCount)
-                putExtra("EXTRA_LOCATION_NAME", request.locationName)
-                putExtra("EXTRA_WHATSAPP", request.whatsappNumber)
-                putExtra("EXTRA_REASON", request.reason)
-                distanceKm?.let { putExtra("EXTRA_DISTANCE_KM", it) }
-            }
-            try {
-                context.startActivity(intent)
-            } catch (e: Exception) {
-                Log.w("EmergencyAlertActivity", "Direct activity start failed: ${e.message}")
-            }
-        }
     }
 }

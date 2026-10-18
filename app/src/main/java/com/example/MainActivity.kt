@@ -167,8 +167,18 @@ fun MainApp() {
         val profile by repository.observeUserProfile(uid).collectAsState(initial = null)
         val activeRequests by repository.observeActiveRequests().collectAsState(initial = emptyList())
 
+        // Cache donor profile so background service can check blood compatibility
+        LaunchedEffect(profile) {
+            profile?.let { p ->
+                com.example.service.BloodAlertForegroundService.saveDonorProfileCache(
+                    context,
+                    p.bloodGroup,
+                    p.isAvailableDonor
+                )
+            }
+        }
+
         // 30-km Emergency Notification Trigger (prevents duplicate alerts & excludes own requests)
-        val notifiedRequestIds = remember { mutableSetOf<String>() }
         LaunchedEffect(activeRequests, userLat, userLon, profile) {
             val donorLat = userLat
             val donorLon = userLon
@@ -184,22 +194,26 @@ fun MainApp() {
                             (currentEmail != null && req.userId.equals(currentEmail, ignoreCase = true)) ||
                             ownCreatedIds.contains(req.requestId)
 
-                    if (!isOwnRequest && !notifiedRequestIds.contains(req.requestId)) {
-                        if (req.latitude != null && req.longitude != null) {
+                    if (!isOwnRequest) {
+                        val isDonorLocValid = com.example.service.BloodAlertForegroundService.isValidCoordinate(donorLat, donorLon)
+                        val isPatientLocValid = com.example.service.BloodAlertForegroundService.isValidCoordinate(req.latitude, req.longitude)
+
+                        if (isDonorLocValid && isPatientLocValid) {
                             val dist = GeoUtils.calculateDistanceKm(
-                                donorLat, donorLon, req.latitude, req.longitude
+                                donorLat, donorLon, req.latitude!!, req.longitude!!
                             )
                             if (dist <= GeoUtils.ALERT_RADIUS_KM) {
                                 val myBloodGroup = profile?.bloodGroup ?: "O+"
                                 if (GeoUtils.isBloodCompatible(myBloodGroup, req.bloodGroup)) {
-                                    notifiedRequestIds.add(req.requestId)
-                                    EmergencyNotificationHelper.sendEmergencyAlertNotification(
-                                        context = context,
-                                        request = req,
-                                        distanceKm = dist
-                                    )
-                                    activeEmergencyAlert = req
-                                    alertDistanceKm = dist
+                                    if (com.example.service.BloodAlertForegroundService.claimAlertNotification(context, req.requestId)) {
+                                        EmergencyNotificationHelper.sendEmergencyAlertNotification(
+                                            context = context,
+                                            request = req,
+                                            distanceKm = dist
+                                        )
+                                        activeEmergencyAlert = req
+                                        alertDistanceKm = dist
+                                    }
                                 }
                             }
                         }
@@ -404,9 +418,17 @@ private fun fetchLocation(context: Context, onLocation: (Double, Double) -> Unit
     try {
         val client = LocationServices.getFusedLocationProviderClient(context)
         client.lastLocation.addOnSuccessListener { loc: Location? ->
-            if (loc != null) {
+            if (loc != null && com.example.service.BloodAlertForegroundService.isValidCoordinate(loc.latitude, loc.longitude)) {
                 onLocation(loc.latitude, loc.longitude)
                 com.example.service.BloodAlertForegroundService.saveUserLocation(context, loc.latitude, loc.longitude)
+            } else {
+                client.getCurrentLocation(com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY, null)
+                    .addOnSuccessListener { curLoc: Location? ->
+                        if (curLoc != null && com.example.service.BloodAlertForegroundService.isValidCoordinate(curLoc.latitude, curLoc.longitude)) {
+                            onLocation(curLoc.latitude, curLoc.longitude)
+                            com.example.service.BloodAlertForegroundService.saveUserLocation(context, curLoc.latitude, curLoc.longitude)
+                        }
+                    }
             }
         }
     } catch (e: SecurityException) {

@@ -13,20 +13,36 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Log
 
+/**
+ * Coordinated Emergency Sound and Vibration Manager.
+ * Ensures a single, non-overlapping, high-urgency siren alarm and vibration pulse.
+ */
 object EmergencySoundHelper {
     private const val TAG = "EmergencySoundHelper"
+
+    @Volatile
+    private var isPlaying = false
 
     private var activeRingtone: Ringtone? = null
     private var activeToneGenerator: ToneGenerator? = null
     private var activeVibrator: Vibrator? = null
 
     /**
-     * Plays emergency buzzer/tone and triggers vibration pulse,
-     * matching the urgent mobile alert style.
+     * Checks if the emergency alarm is currently playing.
+     */
+    fun isAlarmPlaying(): Boolean = isPlaying
+
+    /**
+     * Plays emergency buzzer/tone and triggers vibration pulse.
+     * Prevents duplicate audio/vibration if already playing.
      */
     @Synchronized
     fun playEmergencyAlarm(context: Context) {
-        stopEmergencyAlarm()
+        if (isPlaying) {
+            Log.d(TAG, "Emergency alarm is already playing; skipping duplicate play.")
+            return
+        }
+        isPlaying = true
 
         // 1. Trigger urgent vibration pattern
         try {
@@ -75,7 +91,7 @@ object EmergencySoundHelper {
             Log.w(TAG, "Ringtone playback failed: ${e.message}")
         }
 
-        // Backup tone generator for distinctive CDMA emergency tone
+        // Backup tone generator for distinctive emergency buzzer
         try {
             val toneGenerator = ToneGenerator(AudioManager.STREAM_ALARM, 100)
             toneGenerator.startTone(ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK, 1800)
@@ -96,6 +112,8 @@ object EmergencySoundHelper {
      */
     @Synchronized
     fun stopEmergencyAlarm() {
+        isPlaying = false
+
         try {
             activeRingtone?.stop()
             activeRingtone = null

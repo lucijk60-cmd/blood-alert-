@@ -81,4 +81,17 @@ class GeoUtilsUnitTest {
         assertEquals("8801711223344", WhatsAppHelper.cleanPhoneNumber("8801711223344"))
         assertEquals("8801711223344", WhatsAppHelper.cleanPhoneNumber("01711-223344"))
     }
+
+    @Test
+    fun coordinateValidation_rejectsNullIslandAndInvalidValues() {
+        assertFalse(com.example.service.BloodAlertForegroundService.isValidCoordinate(null, 90.0))
+        assertFalse(com.example.service.BloodAlertForegroundService.isValidCoordinate(23.0, null))
+        assertFalse(com.example.service.BloodAlertForegroundService.isValidCoordinate(0.0, 0.0)) // Null Island
+        assertFalse(com.example.service.BloodAlertForegroundService.isValidCoordinate(95.0, 50.0)) // Lat > 90
+        assertFalse(com.example.service.BloodAlertForegroundService.isValidCoordinate(23.0, 200.0)) // Lon > 180
+        assertFalse(com.example.service.BloodAlertForegroundService.isValidCoordinate(Double.NaN, 90.0))
+
+        assertTrue(com.example.service.BloodAlertForegroundService.isValidCoordinate(23.8103, 90.4125))
+        assertTrue(com.example.service.BloodAlertForegroundService.isValidCoordinate(22.3569, 91.7832))
+    }
 }
