@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -61,6 +62,8 @@ import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.update.InAppUpdateDialog
 import com.example.util.EmergencyNotificationHelper
 import com.example.util.GeoUtils
+import com.example.util.LocationDetails
+import com.example.util.LocationHelper
 import com.google.android.gms.location.LocationServices
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.launch
@@ -133,9 +136,40 @@ fun MainApp() {
         var activeEmergencyAlert by remember { mutableStateOf<BloodRequest?>(null) }
         var alertDistanceKm by remember { mutableStateOf<Double?>(null) }
 
-        // GPS coordinates
+        // High-accuracy live GPS coordinates & geocoded address
         var userLat by remember { mutableStateOf<Double?>(null) }
         var userLon by remember { mutableStateOf<Double?>(null) }
+        var userAccuracy by remember { mutableStateOf<Float?>(null) }
+        var userAddressSnippet by remember { mutableStateOf<String?>(null) }
+
+        fun updateLocationFromDetails(details: LocationDetails) {
+            userLat = details.latitude
+            userLon = details.longitude
+            userAccuracy = details.accuracy
+            userAddressSnippet = details.addressSnippet
+        }
+
+        fun refreshUserLocation() {
+            val hasFine = ContextCompat.checkSelfPermission(
+                context, Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+            val hasCoarse = ContextCompat.checkSelfPermission(
+                context, Manifest.permission.ACCESS_COARSE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+
+            if (hasFine || hasCoarse) {
+                LocationHelper.fetchAccurateLocation(
+                    context = context,
+                    scope = scope,
+                    onSuccess = { details ->
+                        updateLocationFromDetails(details)
+                    },
+                    onError = { msg ->
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                )
+            }
+        }
 
         // Location permission launcher
         val locationLauncher = rememberLauncherForActivityResult(
@@ -144,28 +178,65 @@ fun MainApp() {
             val granted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
                     permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
             if (granted) {
-                fetchLocation(context) { lat, lon ->
-                    userLat = lat
-                    userLon = lon
-                }
+                refreshUserLocation()
+            } else {
+                Toast.makeText(context, "লোকেশন ব্যবহারের অনুমতি দেওয়া হয়নি।", Toast.LENGTH_SHORT).show()
             }
         }
 
-        LaunchedEffect(Unit) {
-            val hasLocation = ContextCompat.checkSelfPermission(
+        // Real-time continuous location updates while active
+        DisposableEffect(Unit) {
+            val hasFine = ContextCompat.checkSelfPermission(
                 context, Manifest.permission.ACCESS_FINE_LOCATION
             ) == PackageManager.PERMISSION_GRANTED
-            if (hasLocation) {
-                fetchLocation(context) { lat, lon ->
-                    userLat = lat
-                    userLon = lon
-                }
+            val hasCoarse = ContextCompat.checkSelfPermission(
+                context, Manifest.permission.ACCESS_COARSE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+
+            var locationCallback: com.google.android.gms.location.LocationCallback? = null
+            if (hasFine || hasCoarse) {
+                refreshUserLocation()
+                locationCallback = LocationHelper.startRealtimeLocationUpdates(
+                    context = context,
+                    scope = scope,
+                    onLocationUpdate = { details ->
+                        updateLocationFromDetails(details)
+                    }
+                )
+            }
+
+            onDispose {
+                locationCallback?.let { LocationHelper.stopLocationUpdates(context, it) }
             }
         }
 
         // Realtime data from Firestore
         val profile by repository.observeUserProfile(uid).collectAsState(initial = null)
         val activeRequests by repository.observeActiveRequests().collectAsState(initial = emptyList())
+
+        // Handle intent from Push Notification tap to show the request details dialog immediately
+        val activity = context as? androidx.activity.ComponentActivity
+        val intentReqId = activity?.intent?.getStringExtra("EXTRA_REQ_ID")
+        LaunchedEffect(intentReqId, activeRequests) {
+            if (!intentReqId.isNullOrBlank()) {
+                selectedTab = 0
+                val target = activeRequests.find { it.requestId == intentReqId }
+                    ?: BloodRequest(
+                        requestId = intentReqId,
+                        patientName = activity.intent.getStringExtra("EXTRA_PATIENT_NAME") ?: "জরুরি রক্তের প্রয়োজন",
+                        bloodGroup = activity.intent.getStringExtra("EXTRA_BLOOD_GROUP") ?: "O+",
+                        bagsCount = activity.intent.getLongExtra("EXTRA_BAGS_COUNT", 1L),
+                        locationName = activity.intent.getStringExtra("EXTRA_LOCATION_NAME"),
+                        whatsappNumber = activity.intent.getStringExtra("EXTRA_WHATSAPP") ?: "",
+                        reason = activity.intent.getStringExtra("EXTRA_REASON")
+                    )
+                activeEmergencyAlert = target
+                alertDistanceKm = if (activity.intent.hasExtra("EXTRA_DISTANCE_KM")) {
+                    activity.intent.getDoubleExtra("EXTRA_DISTANCE_KM", 0.0)
+                } else null
+                activity.intent.removeExtra("EXTRA_REQ_ID")
+            }
+        }
 
         // Cache donor profile so background service can check blood compatibility
         LaunchedEffect(profile) {
@@ -178,17 +249,16 @@ fun MainApp() {
             }
         }
 
-        // 30-km Emergency Notification Trigger (prevents duplicate alerts & excludes own requests)
+        // Emergency Blood Notification Trigger (excludes own requests & prevents duplicates)
         LaunchedEffect(activeRequests, userLat, userLon, profile) {
             val donorLat = userLat
             val donorLon = userLon
             val notificationsOn = profile?.notificationsEnabled ?: true
-            val isAvailable = profile?.isAvailableDonor ?: true
 
             val servicePrefs = context.getSharedPreferences("blood_alert_service_prefs", Context.MODE_PRIVATE)
             val ownCreatedIds = servicePrefs.getStringSet("own_created_req_ids", emptySet()) ?: emptySet()
 
-            if (donorLat != null && donorLon != null && notificationsOn && isAvailable) {
+            if (notificationsOn) {
                 for (req in activeRequests) {
                     val isOwnRequest = req.userId == uid ||
                             (currentEmail != null && req.userId.equals(currentEmail, ignoreCase = true)) ||
@@ -198,24 +268,20 @@ fun MainApp() {
                         val isDonorLocValid = com.example.service.BloodAlertForegroundService.isValidCoordinate(donorLat, donorLon)
                         val isPatientLocValid = com.example.service.BloodAlertForegroundService.isValidCoordinate(req.latitude, req.longitude)
 
+                        var dist: Double? = null
                         if (isDonorLocValid && isPatientLocValid) {
-                            val dist = GeoUtils.calculateDistanceKm(
-                                donorLat, donorLon, req.latitude!!, req.longitude!!
+                            dist = GeoUtils.calculateDistanceKm(
+                                donorLat!!, donorLon!!, req.latitude!!, req.longitude!!
                             )
-                            if (dist <= GeoUtils.ALERT_RADIUS_KM) {
-                                val myBloodGroup = profile?.bloodGroup ?: "O+"
-                                if (GeoUtils.isBloodCompatible(myBloodGroup, req.bloodGroup)) {
-                                    if (com.example.service.BloodAlertForegroundService.claimAlertNotification(context, req.requestId)) {
-                                        EmergencyNotificationHelper.sendEmergencyAlertNotification(
-                                            context = context,
-                                            request = req,
-                                            distanceKm = dist
-                                        )
-                                        activeEmergencyAlert = req
-                                        alertDistanceKm = dist
-                                    }
-                                }
-                            }
+                        }
+
+                        // Atomic claim: if already notified by Background Service, this safely returns false
+                        if (com.example.service.BloodAlertForegroundService.claimAlertNotification(context, req.requestId)) {
+                            EmergencyNotificationHelper.sendEmergencyAlertNotification(
+                                context = context,
+                                request = req,
+                                distanceKm = dist
+                            )
                         }
                     }
                 }
@@ -325,6 +391,8 @@ fun MainApp() {
                         requests = activeRequests,
                         userLat = userLat,
                         userLon = userLon,
+                        userAccuracy = userAccuracy,
+                        userAddressSnippet = userAddressSnippet,
                         repository = repository,
                         isAdmin = isAdmin,
                         isSuperAdmin = isSuperAdmin,
@@ -332,12 +400,21 @@ fun MainApp() {
                         onNavigateToCreateRequest = { selectedTab = 1 },
                         onOpenProfile = { showProfileDialog = true },
                         onEnableLocationClicked = {
-                            locationLauncher.launch(
-                                arrayOf(
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                            if (!GeoUtils.isLocationServiceEnabled(context)) {
+                                Toast.makeText(context, "অনুগ্রহ করে ডিভাইসের জিপিএস চালু করুন।", Toast.LENGTH_LONG).show()
+                                LocationHelper.openLocationSettings(context)
+                            } else {
+                                locationLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    )
                                 )
-                            )
+                            }
+                        },
+                        onRefreshLocation = {
+                            refreshUserLocation()
+                            Toast.makeText(context, "জিপিএস অবস্থান রিফ্রেশ করা হচ্ছে...", Toast.LENGTH_SHORT).show()
                         },
                         onTriggerTestAlert = {
                             // Triggers realistic mobile screen alert (matching Screenshot_20261013-224331)
@@ -358,8 +435,11 @@ fun MainApp() {
                                 request = testAlert,
                                 distanceKm = 2.4
                             )
-                            activeEmergencyAlert = testAlert
-                            alertDistanceKm = 2.4
+                            Toast.makeText(
+                                context,
+                                "🔔 টেস্ট নোটিফিকেশন পাঠানো হয়েছে! উপরে নোটিফিকেশন ড্রয়ার চেক করুন এবং WhatsApp বাটনে চাপুন।",
+                                Toast.LENGTH_LONG
+                            ).show()
                         }
                     )
                     1 -> BloodRequestScreen(
@@ -411,27 +491,5 @@ fun MainApp() {
                 }
             }
         }
-    }
-}
-
-private fun fetchLocation(context: Context, onLocation: (Double, Double) -> Unit) {
-    try {
-        val client = LocationServices.getFusedLocationProviderClient(context)
-        client.lastLocation.addOnSuccessListener { loc: Location? ->
-            if (loc != null && com.example.service.BloodAlertForegroundService.isValidCoordinate(loc.latitude, loc.longitude)) {
-                onLocation(loc.latitude, loc.longitude)
-                com.example.service.BloodAlertForegroundService.saveUserLocation(context, loc.latitude, loc.longitude)
-            } else {
-                client.getCurrentLocation(com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY, null)
-                    .addOnSuccessListener { curLoc: Location? ->
-                        if (curLoc != null && com.example.service.BloodAlertForegroundService.isValidCoordinate(curLoc.latitude, curLoc.longitude)) {
-                            onLocation(curLoc.latitude, curLoc.longitude)
-                            com.example.service.BloodAlertForegroundService.saveUserLocation(context, curLoc.latitude, curLoc.longitude)
-                        }
-                    }
-            }
-        }
-    } catch (e: SecurityException) {
-        // Ignored
     }
 }

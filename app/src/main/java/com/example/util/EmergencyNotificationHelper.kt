@@ -6,53 +6,68 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
-import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.example.MainActivity
 import com.example.data.model.BloodRequest
-import com.example.ui.alert.EmergencyAlertActivity
-import java.net.URLEncoder
+import com.example.ui.alert.WhatsAppTrampolineActivity
 
 /**
- * Reliable Emergency Notification and Full-Screen Alert Helper.
- * Strictly adheres to Android 10+ background activity launch restrictions,
- * Android 13+ notification permissions, and Android 14+ full-screen intent rules.
+ * Standard App-Style Push Notification Helper.
+ * Delivers clean, modern Android heads-up push notifications (matching apps like WhatsApp/Uber/Foodpanda),
+ * equipped with direct 1-click WhatsApp messaging and direct phone dialer actions.
  */
 object EmergencyNotificationHelper {
     private const val TAG = "EmergencyNotification"
-    const val CHANNEL_ID = "blood_emergency_alerts_channel"
-    private const val CHANNEL_NAME = "জরুরি রক্তের অ্যালার্ট"
-    private const val CHANNEL_DESC = "৩০ কিলোমিটার এলাকার মধ্যে জরুরি রক্তের প্রয়োজন হলে তাৎক্ষণিক নোটিফিকেশন।"
+    const val CHANNEL_ID = "blood_donation_request_channel"
+    private const val CHANNEL_NAME = "জরুরি রক্তের নোটিফিকেশন"
+    private const val CHANNEL_DESC = "রক্তের জন্য আবেদন করা মাত্রই তাৎক্ষণিক নোটিফিকেশন ও হোয়াটসঅ্যাপ সংযোগ।"
 
     fun createNotificationChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val importance = NotificationManager.IMPORTANCE_HIGH
+            val defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+            val audioAttributes = AudioAttributes.Builder()
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT)
+                .build()
+
             val channel = NotificationChannel(CHANNEL_ID, CHANNEL_NAME, importance).apply {
                 description = CHANNEL_DESC
                 enableLights(true)
                 lightColor = android.graphics.Color.RED
                 enableVibration(true)
-                vibrationPattern = longArrayOf(0, 600, 250, 600, 250, 900)
+                vibrationPattern = longArrayOf(0, 300, 200, 300)
+                setSound(defaultSoundUri, audioAttributes)
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
-                // Avoid channel audio conflict since EmergencySoundHelper coordinates sound
-                setSound(null, null)
             }
+
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.createNotificationChannel(channel)
         }
     }
 
+    /**
+     * Dispatches a standard modern notification to the user's status bar / heads-up banner.
+     * Features direct 1-click WhatsApp messaging and direct dialing.
+     */
     fun sendEmergencyAlertNotification(
         context: Context,
         request: BloodRequest,
         distanceKm: Double? = null
     ) {
-        // 1. Wake device screen and CPU so user sees alert immediately
+        // Ensure channel exists
+        createNotificationChannel(context)
+
+        // 1. Gently wake the device screen so the notification banner is immediately visible
         try {
             val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
             @Suppress("DEPRECATION")
@@ -60,26 +75,36 @@ object EmergencyNotificationHelper {
                 PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
                         PowerManager.ACQUIRE_CAUSES_WAKEUP or
                         PowerManager.ON_AFTER_RELEASE,
-                "BloodAlert:EmergencyNotificationWakeLock"
+                "BloodAlert:NotificationWakeLock"
             )
-            wakeLock?.acquire(10000L) // 10 seconds
+            wakeLock?.acquire(4000L) // 4 seconds screen wakeup
         } catch (e: Exception) {
-            Log.w(TAG, "WakeLock acquire failed: ${e.message}")
+            Log.w(TAG, "Screen wakeup failed: ${e.message}")
         }
 
-        // 2. Play coordinated emergency alarm tone and buzzer
-        EmergencySoundHelper.playEmergencyAlarm(context)
-
-        val distanceInfo = if (distanceKm != null) " (${GeoUtils.formatDistanceBengali(distanceKm)} দূরে)" else ""
         val bagsText = GeoUtils.toBengaliNumber(request.bagsCount)
-        val title = "🚨 জরুরি সতর্কবার্তা! রক্তের প্রয়োজন [${request.bloodGroup}]"
-        val contentText = "${request.patientName} এর জন্য $bagsText ব্যাগ ${request.bloodGroup} রক্ত প্রয়োজন$distanceInfo।"
+        val distanceInfo = if (distanceKm != null) " • ${GeoUtils.formatDistanceBengali(distanceKm)} দূরে" else ""
+        val title = "🩸 জরুরি রক্তের প্রয়োজন [${request.bloodGroup}]"
+        val contentText = "${request.patientName}-এর জন্য $bagsText ব্যাগ ${request.bloodGroup} রক্ত প্রয়োজন$distanceInfo"
 
-        // 3. Full-screen Intent: displays EmergencyAlertActivity on lock screen or as Heads-Up Notification
-        val alertScreenIntent = Intent(context, EmergencyAlertActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+        val locationText = request.locationName?.takeIf { it.isNotBlank() } ?: "জরুরি বিভাগ / হাসপাতাল"
+        val reasonText = request.reason?.takeIf { it.isNotBlank() } ?: "জরুরি রক্তের প্রয়োজন"
+
+        val expandedBody = buildString {
+            append("👤 রোগী: ${request.patientName}\n")
+            append("🩸 রক্তের গ্রুপ: ${request.bloodGroup} ($bagsText ব্যাগ)\n")
+            append("🏥 স্থান: $locationText\n")
+            append("📝 কারণ: $reasonText\n")
+            if (distanceKm != null) {
+                append("📍 দূরত্ব: প্রায় ${GeoUtils.formatDistanceBengali(distanceKm)}\n")
+            }
+            append("📞 হোয়াটসঅ্যাপ: ${request.whatsappNumber}\n\n")
+            append("👉 নিচের \"WhatsApp\" বাটনে চাপ দিয়ে সরাসরি যোগাযোগ করুন।")
+        }
+
+        // 2. Main Tap Intent: Opens the app directly to the Blood Requests home screen
+        val openAppIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("EXTRA_REQ_ID", request.requestId)
             putExtra("EXTRA_PATIENT_NAME", request.patientName)
             putExtra("EXTRA_BLOOD_GROUP", request.bloodGroup)
@@ -90,19 +115,21 @@ object EmergencyNotificationHelper {
             distanceKm?.let { putExtra("EXTRA_DISTANCE_KM", it) }
         }
 
-        val fullScreenPendingIntent = PendingIntent.getActivity(
+        val contentPendingIntent = PendingIntent.getActivity(
             context,
             request.requestId.hashCode(),
-            alertScreenIntent,
+            openAppIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        // 4. Action Intent: Open WhatsApp
-        val cleanedNumber = WhatsAppHelper.cleanPhoneNumber(request.whatsappNumber)
-        val waMessage = "আসসালামু আলাইকুম, আমি 'ব্লাড ডোনার অ্যালার্ট' অ্যাপে ${request.patientName} এর জন্য ${request.bloodGroup} রক্তের জরুরি আবেদন দেখেছি।"
-        val encodedMessage = try { URLEncoder.encode(waMessage, "UTF-8") } catch (_: Exception) { "" }
-        val waUri = Uri.parse("https://wa.me/$cleanedNumber?text=$encodedMessage")
-        val waIntent = Intent(Intent.ACTION_VIEW, waUri)
+        // 3. Direct WhatsApp Action: Opens WhatsApp directly with pre-filled message via Trampoline Activity
+        val waIntent = Intent(context, WhatsAppTrampolineActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(WhatsAppTrampolineActivity.EXTRA_PHONE, request.whatsappNumber)
+            putExtra(WhatsAppTrampolineActivity.EXTRA_PATIENT, request.patientName)
+            putExtra(WhatsAppTrampolineActivity.EXTRA_GROUP, request.bloodGroup)
+            putExtra(WhatsAppTrampolineActivity.EXTRA_BAGS, request.bagsCount)
+        }
         val waPendingIntent = PendingIntent.getActivity(
             context,
             request.requestId.hashCode() + 1,
@@ -110,7 +137,7 @@ object EmergencyNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        // 5. Action Intent: Direct Dial Phone
+        // 4. Direct Call Action: Opens dialer with requester phone number
         val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${request.whatsappNumber}")).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK
         }
@@ -121,45 +148,57 @@ object EmergencyNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        // Android 14+ Full-Screen Intent permission check
-        val canUseFullScreen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            nm?.canUseFullScreenIntent() ?: true
-        } else {
-            true
-        }
+        val defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
 
-        val notificationBuilder = NotificationCompat.Builder(context, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_more)
+            .setColor(0xFFC62828.toInt())
             .setContentTitle(title)
             .setContentText(contentText)
             .setStyle(
                 NotificationCompat.BigTextStyle()
-                    .bigText("$contentText\n${request.locationName?.takeIf { it.isNotBlank() }?.let { "স্থান/হাসপাতাল: $it\n" } ?: ""}${request.reason?.takeIf { it.isNotBlank() }?.let { "জরুরি কারণ: $it\n" } ?: ""}📞 যোগাযোগ: ${request.whatsappNumber}")
+                    .setBigContentTitle(title)
+                    .setSummaryText(request.bloodGroup)
+                    .bigText(expandedBody)
             )
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setContentIntent(fullScreenPendingIntent)
+            .setContentIntent(contentPendingIntent)
             .setAutoCancel(true)
-            .setOngoing(false)
-            .setSound(null) // Avoid duplicate sound; EmergencySoundHelper handles siren
-            .addAction(
-                android.R.drawable.ic_menu_call,
-                "কল দিন",
-                dialPendingIntent
-            )
+            .setSound(defaultSoundUri)
+            .setVibrate(longArrayOf(0, 300, 200, 300))
             .addAction(
                 android.R.drawable.ic_menu_send,
-                "WhatsApp",
+                "💬 WhatsApp",
                 waPendingIntent
             )
+            .addAction(
+                android.R.drawable.ic_menu_call,
+                "📞 সরাসরি কল",
+                dialPendingIntent
+            )
 
-        if (canUseFullScreen) {
-            notificationBuilder.setFullScreenIntent(fullScreenPendingIntent, true)
+        // 5. Add Google Maps Navigation action if location coordinates are available
+        if (request.latitude != null && request.longitude != null) {
+            val mapUri = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=${request.latitude},${request.longitude}")
+            val mapIntent = Intent(Intent.ACTION_VIEW, mapUri).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            }
+            val mapPendingIntent = PendingIntent.getActivity(
+                context,
+                request.requestId.hashCode() + 3,
+                mapIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(
+                android.R.drawable.ic_dialog_map,
+                "📍 ম্যাপ",
+                mapPendingIntent
+            )
         }
 
-        val notification = notificationBuilder.build()
+        val notification = builder.build()
 
         // 6. Post notification if permission granted (Android 13+ check)
         var canPost = true
@@ -180,28 +219,10 @@ object EmergencyNotificationHelper {
                     request.requestId.hashCode(),
                     notification
                 )
+                Log.i(TAG, "Standard notification posted for request: ${request.requestId}")
             } catch (e: Exception) {
                 Log.w(TAG, "Notification post failed: ${e.message}")
             }
-        }
-
-        // 7. Directly launch activity ONLY if Display over other apps (Overlay) is granted,
-        // respecting Android 10+ background activity launch restrictions.
-        // If not granted, the system fullScreenIntent and Heads-Up Notification handle display safely.
-        val canDrawOverOtherApps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            Settings.canDrawOverlays(context)
-        } else {
-            true
-        }
-
-        if (canDrawOverOtherApps) {
-            try {
-                context.startActivity(alertScreenIntent)
-            } catch (e: Exception) {
-                Log.w(TAG, "Direct activity launch failed: ${e.message}")
-            }
-        } else {
-            Log.d(TAG, "Display over other apps not granted; falling back to FullScreenIntent Heads-Up notification.")
         }
     }
 }

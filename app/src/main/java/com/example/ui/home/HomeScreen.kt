@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Emergency
 import androidx.compose.material.icons.filled.LocationOff
 import androidx.compose.material.icons.filled.LocationOn
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -89,10 +91,13 @@ fun HomeScreen(
     requests: List<BloodRequest>,
     userLat: Double?,
     userLon: Double?,
+    userAccuracy: Float? = null,
+    userAddressSnippet: String? = null,
     repository: BloodAlertRepository,
     onNavigateToCreateRequest: () -> Unit,
     onOpenProfile: () -> Unit,
     onEnableLocationClicked: () -> Unit,
+    onRefreshLocation: () -> Unit = {},
     onTriggerTestAlert: () -> Unit = {},
     isAdmin: Boolean = false,
     isSuperAdmin: Boolean = false,
@@ -102,7 +107,7 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
 
     var selectedFilterIndex by remember { mutableStateOf(0) }
-    val filterTabs = listOf("সকল সক্রিয় আবেদন", "৩০ কিমি এর মধ্যে", "আমার রক্তের গ্রুপ")
+    val filterTabs = listOf("সকল আবেদন", "কাছাকাছি (১০ কিমি)", "৩০ কিমির মধ্যে", "আমার রক্তের গ্রুপ")
 
     // Check notification permission state
     var hasNotificationPermission by remember {
@@ -134,13 +139,41 @@ fun HomeScreen(
         )
     }
 
-    // Filtered requests list
-    val filteredRequests = remember(requests, selectedFilterIndex, userLat, userLon, userProfile) {
+    // Automatically sort requests by closest distance first when GPS is available
+    val sortedByDistance = remember(requests, userLat, userLon) {
+        if (userLat != null && userLon != null) {
+            requests.sortedBy { req ->
+                if (req.latitude != null && req.longitude != null) {
+                    GeoUtils.calculateDistanceKm(userLat, userLon, req.latitude, req.longitude)
+                } else {
+                    Double.MAX_VALUE
+                }
+            }
+        } else {
+            requests
+        }
+    }
+
+    // Filtered requests list with smart distance chips
+    val filteredRequests = remember(sortedByDistance, selectedFilterIndex, userLat, userLon, userProfile) {
         when (selectedFilterIndex) {
             1 -> {
+                // Within 10 km
+                if (userLat != null && userLon != null) {
+                    sortedByDistance.filter { req ->
+                        if (req.latitude != null && req.longitude != null) {
+                            val dist = GeoUtils.calculateDistanceKm(
+                                userLat, userLon, req.latitude, req.longitude
+                            )
+                            dist <= 10.0
+                        } else false
+                    }
+                } else sortedByDistance
+            }
+            2 -> {
                 // Within 30 km
                 if (userLat != null && userLon != null) {
-                    requests.filter { req ->
+                    sortedByDistance.filter { req ->
                         if (req.latitude != null && req.longitude != null) {
                             val dist = GeoUtils.calculateDistanceKm(
                                 userLat, userLon, req.latitude, req.longitude
@@ -148,16 +181,16 @@ fun HomeScreen(
                             dist <= GeoUtils.ALERT_RADIUS_KM
                         } else false
                     }
-                } else requests
+                } else sortedByDistance
             }
-            2 -> {
+            3 -> {
                 // Matching donor blood group
                 val myGroup = userProfile?.bloodGroup ?: "O+"
-                requests.filter { req ->
+                sortedByDistance.filter { req ->
                     GeoUtils.isBloodCompatible(myGroup, req.bloodGroup)
                 }
             }
-            else -> requests
+            else -> sortedByDistance
         }
     }
 
@@ -339,16 +372,16 @@ fun HomeScreen(
                     .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Direct Screen Overlay Alert Permission Status
+                // Blood Request Notification Status Banner
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(
-                        containerColor = if (canDrawOverlays) Color(0xFFF0FDF4) else Color(0xFFFEF2F2)
+                        containerColor = if (hasNotificationPermission) Color(0xFFF0FDF4) else Color(0xFFFEF2F2)
                     ),
                     border = androidx.compose.foundation.BorderStroke(
                         1.dp,
-                        if (canDrawOverlays) Color(0xFFBBF7D0) else Color(0xFFFECACA)
+                        if (hasNotificationPermission) Color(0xFFBBF7D0) else Color(0xFFFECACA)
                     )
                 ) {
                     Row(
@@ -363,36 +396,31 @@ fun HomeScreen(
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(
-                                imageVector = if (canDrawOverlays) Icons.Default.CheckCircle else Icons.Default.Warning,
+                                imageVector = if (hasNotificationPermission) Icons.Default.NotificationsActive else Icons.Default.NotificationsOff,
                                 contentDescription = null,
-                                tint = if (canDrawOverlays) Color(0xFF16A34A) else Color(0xFFDC2626),
-                                modifier = Modifier.size(20.dp)
+                                tint = if (hasNotificationPermission) Color(0xFF16A34A) else Color(0xFFDC2626),
+                                modifier = Modifier.size(22.dp)
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    text = if (canDrawOverlays) "সরাসরি ফুল-স্ক্রিন অ্যালার্ট চালু আছে 📱" else "সরাসরি ফুল-স্ক্রিন অ্যালার্ট অনুমতি প্রয়োজন",
+                                    text = if (hasNotificationPermission) "নোটিফিকেশন ও WhatsApp কানেক্ট সক্রিয় 🔔" else "নোটিফিকেশন অনুমতি প্রয়োজন",
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (canDrawOverlays) Color(0xFF15803D) else Color(0xFF991B1B)
+                                    color = if (hasNotificationPermission) Color(0xFF15803D) else Color(0xFF991B1B)
                                 )
                                 Text(
-                                    text = if (canDrawOverlays) "টিকটক বা অন্য অ্যাপ চালানো কিংবা লক স্ক্রিনে সরাসরি অ্যালার্ট ভেসে উঠবে" else "অন্য অ্যাপ ব্যবহারের সময় বা ফোন লক থাকলে সরাসরি ভেসে ওঠার অনুমতি দিন",
+                                    text = if (hasNotificationPermission) "রক্তের আবেদন হওয়া মাত্রই নোটিফিকেশন আসবে এবং সরাসরি WhatsApp কানেক্ট হবে" else "আবেদনের নোটিফিকেশন ও সরাসরি WhatsApp অ্যাকশন পেতে অনুমতি দিন",
                                     fontSize = 11.sp,
-                                    color = if (canDrawOverlays) Color(0xFF166534) else Color(0xFF7F1D1D)
+                                    color = if (hasNotificationPermission) Color(0xFF166534) else Color(0xFF7F1D1D)
                                 )
                             }
                         }
 
-                        if (!canDrawOverlays && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        if (!hasNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             Button(
                                 onClick = {
-                                    val intent = Intent(
-                                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                        Uri.parse("package:${context.packageName}")
-                                    )
-                                    intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                                    context.startActivity(intent)
+                                    notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 },
                                 shape = RoundedCornerShape(8.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
@@ -460,12 +488,16 @@ fun HomeScreen(
                     }
                 }
 
-                // Location status banner
+                // Enhanced Real-Time Location status banner
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(
                         containerColor = if (userLat != null) Color(0xFFF1F8E9) else Color(0xFFFAFAFA)
+                    ),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        if (userLat != null) Color(0xFFA5D6A7) else Color(0xFFE0E0E0)
                     )
                 ) {
                     Row(
@@ -483,32 +515,52 @@ fun HomeScreen(
                                 imageVector = if (userLat != null) Icons.Default.LocationOn else Icons.Default.LocationOff,
                                 contentDescription = null,
                                 tint = if (userLat != null) Color(0xFF2E7D32) else Color(0xFF757575),
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(22.dp)
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    text = if (userLat != null) "আপনার অবস্থান: ৩০ কিমি অ্যালার্ট রেঞ্জ প্রস্তুত" else "অবস্থান নির্ণয় করা হয়নি",
+                                    text = if (userLat != null) {
+                                        "লাইভ জিপিএস সক্রিয় 🟢 ${GeoUtils.formatAccuracyBengali(userAccuracy)}"
+                                    } else {
+                                        "জিপিএস অবস্থান সক্রিয় করুন 📍"
+                                    },
                                     fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (userLat != null) Color(0xFF1B5E20) else Color(0xFF424242)
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (userLat != null) Color(0xFF1B5E20) else Color(0xFF333333)
                                 )
                                 Text(
-                                    text = if (userLat != null) "নিকটস্থ রক্তদানের অনুরোধগুলো চিহ্নিত করা হবে" else "সঠিক দূরত্বের অ্যালার্টের জন্য লোকেশন চালু করুন",
+                                    text = if (userLat != null) {
+                                        if (!userAddressSnippet.isNullOrBlank()) "📍 আপনার এলাকা: $userAddressSnippet" else "নিকটস্থ আবেদনগুলো দূরত্বের ভিত্তিতে সাজানো হয়েছে"
+                                    } else {
+                                        "নিকটবর্তী রক্তের আবেদন ও সঠিক দূরত্বের জন্য লোকেশন চালু করুন"
+                                    },
                                     fontSize = 11.sp,
-                                    color = Color(0xFF666666)
+                                    color = Color(0xFF555555),
+                                    maxLines = 1
                                 )
                             }
                         }
 
-                        if (userLat == null) {
+                        if (userLat != null) {
+                            OutlinedButton(
+                                onClick = onRefreshLocation,
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.height(34.dp)
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("রিফ্রেশ", fontSize = 11.sp)
+                            }
+                        } else {
                             Button(
                                 onClick = onEnableLocationClicked,
                                 shape = RoundedCornerShape(8.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828)),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                             ) {
-                                Text("লোকেশন চালু", fontSize = 12.sp)
+                                Text("লোকেশন চালু", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -516,15 +568,15 @@ fun HomeScreen(
             }
         }
 
-        // Emergency Screen Alert Demonstration & Test Card
+        // Emergency Push Notification Demonstration & Test Card
         item {
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 6.dp),
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1F23)),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF374151))
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A)),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1E293B))
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp)
@@ -534,30 +586,30 @@ fun HomeScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(36.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF3E2723)),
+                                .background(Color(0xFF166534)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Warning,
+                                imageVector = Icons.Default.NotificationsActive,
                                 contentDescription = null,
-                                tint = Color(0xFFFF5252),
+                                tint = Color(0xFF4ADE80),
                                 modifier = Modifier.size(20.dp)
                             )
                         }
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = "জরুরি মোবাইল স্ক্রিন অ্যালার্ট সিস্টেম",
+                                text = "জরুরি পুশ নোটিফিকেশন ও WhatsApp সংযোগ 🔔",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White
                             )
                             Text(
-                                text = "মোবাইলের স্ক্রিনে সরাসরি ফুল-স্ক্রিন পপআপ সতর্কতা",
+                                text = "যেকোনো রক্তের আবেদন হওয়া মাত্রই নোটিফিকেশন আসবে",
                                 fontSize = 11.sp,
-                                color = Color(0xFF9CA3AF)
+                                color = Color(0xFF94A3B8)
                             )
                         }
                     }
@@ -565,9 +617,9 @@ fun HomeScreen(
                     Spacer(modifier = Modifier.height(10.dp))
 
                     Text(
-                        text = "রক্তের জরুরি আবেদনের সময় আপনার ফোনের স্ক্রিনে সাইরেন, ভাইব্রেশন ও ফুল-স্ক্রিন পপআপ অ্যালার্ট আসবে। এখনই টেস্ট করতে বাটনে চাপুন:",
+                        text = "অন্যান্য আধুনিক অ্যাপের মতোই রক্তের আবেদন করা মাত্রই যাদের মোবাইলে এই APK ডাউনলোড করা থাকবে সবার কাছে নোটিফিকেশন যাবে এবং সেই নোটিফিকেশন থেকে সরাসরি WhatsApp-এ যুক্ত হওয়া যাবে।",
                         fontSize = 12.sp,
-                        color = Color(0xFFD1D5DB),
+                        color = Color(0xFFE2E8F0),
                         lineHeight = 17.sp
                     )
 
@@ -575,7 +627,7 @@ fun HomeScreen(
 
                     Button(
                         onClick = onTriggerTestAlert,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828)),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A)),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -590,7 +642,7 @@ fun HomeScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "🚨 টেস্ট স্ক্রিন অ্যালার্ট চালু করুন (পরীক্ষা)",
+                            text = "🔔 টেস্ট নোটিফিকেশন পাঠান (WhatsApp বাটনসহ পরীক্ষা)",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White
@@ -740,6 +792,7 @@ private fun BloodRequestCard(
     onMarkFulfilled: () -> Unit,
     onCancelRequest: () -> Unit
 ) {
+    val context = LocalContext.current
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -789,20 +842,25 @@ private fun BloodRequestCard(
                     }
                 }
 
-                // Distance Badge
+                // Categorized Distance Badge
                 if (distanceKm != null) {
-                    val isWithin30 = distanceKm <= GeoUtils.ALERT_RADIUS_KM
+                    val (badgeBg, badgeFg, labelPrefix) = when {
+                        distanceKm <= 1.0 -> Triple(Color(0xFFE8F5E9), Color(0xFF1B5E20), "🏃 খুব কাছে")
+                        distanceKm <= 10.0 -> Triple(Color(0xFFE0F2F1), Color(0xFF00695C), "🚗 নিকটবর্তী")
+                        distanceKm <= 30.0 -> Triple(Color(0xFFFFF3E0), Color(0xFFE65100), "📍 ৩০ কিমির মধ্যে")
+                        else -> Triple(Color(0xFFF5F5F5), Color(0xFF616161), "🌍 দূরে")
+                    }
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (isWithin30) Color(0xFFE8F5E9) else Color(0xFFF5F5F5))
+                            .background(badgeBg)
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
                         Text(
-                            text = GeoUtils.formatDistanceBengali(distanceKm),
+                            text = "$labelPrefix (${GeoUtils.formatDistanceBengali(distanceKm)})",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isWithin30) Color(0xFF2E7D32) else Color(0xFF666666)
+                            color = badgeFg
                         )
                     }
                 }
@@ -851,7 +909,7 @@ private fun BloodRequestCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // 7. WhatsApp Contact Button
+                // WhatsApp Contact Button
                 Button(
                     onClick = onWhatsAppClick,
                     modifier = Modifier
@@ -871,10 +929,36 @@ private fun BloodRequestCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "WhatsApp-এ যোগাযোগ",
+                        text = "WhatsApp",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
                     )
+                }
+
+                // Google Maps Directions Button (if coordinates present)
+                if (request.latitude != null && request.longitude != null) {
+                    OutlinedButton(
+                        onClick = {
+                            GeoUtils.openGoogleMapsDirections(
+                                context = context,
+                                lat = request.latitude,
+                                lon = request.longitude,
+                                label = "${request.patientName} (${request.bloodGroup} রক্ত প্রয়োজন)"
+                            )
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier.height(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Directions,
+                            contentDescription = "ম্যাপে পথনির্দেশ",
+                            modifier = Modifier.size(16.dp),
+                            tint = Color(0xFF1976D2)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("ম্যাপ", fontSize = 12.sp, color = Color(0xFF1976D2), fontWeight = FontWeight.Bold)
+                    }
                 }
 
                 // If user is creator: mark fulfilled or cancel

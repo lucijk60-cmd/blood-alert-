@@ -7,11 +7,14 @@ import android.location.Location
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.material3.Surface
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,13 +28,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Emergency
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -71,6 +79,7 @@ import com.example.data.model.BloodRequest
 import com.example.data.repository.BloodAlertRepository
 import com.example.util.EmergencyNotificationHelper
 import com.example.util.GeoUtils
+import com.example.util.LocationHelper
 import com.example.util.WhatsAppHelper
 import com.google.android.gms.location.LocationServices
 import kotlinx.coroutines.launch
@@ -96,11 +105,45 @@ fun BloodRequestScreen(
     var useDeviceLocation by remember { mutableStateOf(userLat != null && userLon != null) }
     var requestLat by remember { mutableStateOf<Double?>(userLat) }
     var requestLon by remember { mutableStateOf<Double?>(userLon) }
+    var requestAccuracy by remember { mutableStateOf<Float?>(null) }
+    var detectedAddressSnippet by remember { mutableStateOf<String?>(null) }
+    var isDetectingLocation by remember { mutableStateOf(false) }
 
     var showConfirmDialog by remember { mutableStateOf(false) }
+    var showHospitalDialog by remember { mutableStateOf(false) }
+    var hospitalSearchQuery by remember { mutableStateOf("") }
     var isSubmitting by remember { mutableStateOf(false) }
 
     val bloodGroups = listOf("A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-")
+
+    fun detectAccurateLocation() {
+        if (!GeoUtils.isLocationServiceEnabled(context)) {
+            Toast.makeText(context, "অনুগ্রহ করে ডিভাইসের জিপিএস চালু করুন।", Toast.LENGTH_LONG).show()
+            LocationHelper.openLocationSettings(context)
+            return
+        }
+
+        isDetectingLocation = true
+        LocationHelper.fetchAccurateLocation(
+            context = context,
+            scope = scope,
+            onSuccess = { details ->
+                isDetectingLocation = false
+                requestLat = details.latitude
+                requestLon = details.longitude
+                requestAccuracy = details.accuracy
+                detectedAddressSnippet = details.addressSnippet
+                if (locationName.isBlank() && !details.addressSnippet.isNullOrBlank()) {
+                    locationName = details.addressSnippet
+                }
+                Toast.makeText(context, "সঠিক জিপিএস অবস্থান সনাক্ত হয়েছে!", Toast.LENGTH_SHORT).show()
+            },
+            onError = { errMsg ->
+                isDetectingLocation = false
+                Toast.makeText(context, errMsg, Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -110,13 +153,18 @@ fun BloodRequestScreen(
 
         if (fineGranted || coarseGranted) {
             useDeviceLocation = true
-            fetchCurrentCoordinates(context) { lat, lon ->
-                requestLat = lat
-                requestLon = lon
-            }
+            detectAccurateLocation()
         } else {
             useDeviceLocation = false
             Toast.makeText(context, "লোকেশন অনুমতি প্রদান করা হয়নি।", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (requestLat != null && requestLon != null && detectedAddressSnippet == null) {
+            scope.launch {
+                detectedAddressSnippet = GeoUtils.getAddressFromCoordinates(context, requestLat!!, requestLon!!)
+            }
         }
     }
 
@@ -324,84 +372,229 @@ fun BloodRequestScreen(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
-                // 6. Hospital / Location Area
+                // 6. Hospital / Medical Center / Location Area
                 Text(
-                    text = "হাসপাতাল বা এলাকার নাম (ঐচ্ছিক)",
+                    text = "৬. হাসপাতাল বা মেডিকেল সেন্টার নির্বাচন *",
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 14.sp,
                     color = Color(0xFF222222)
                 )
                 Spacer(modifier = Modifier.height(6.dp))
+
+                // One-Click Famous Hospital / Medical College Picker Button
+                Surface(
+                    onClick = { showHospitalDialog = true },
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFFEFF6FF),
+                    border = BorderStroke(1.dp, Color(0xFFBFDBFE)),
+                    modifier = Modifier.fillMaxWidth().testTag("button_open_hospital_picker")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFDBEAFE)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Directions,
+                                    contentDescription = null,
+                                    tint = Color(0xFF1D4ED8),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = if (locationName.isNotBlank()) locationName else "হাসপাতাল বা মেডিকেল কলেজ নির্বাচন করুন",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (locationName.isNotBlank()) Color(0xFF1E3A8A) else Color(0xFF1D4ED8)
+                                )
+                                Text(
+                                    text = "ঢাকা মেডিকেল, পিজি, হৃদরোগ, সিএমসিএইচ সহ ২০+ হাসপাতাল",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF3B82F6)
+                                )
+                            }
+                        }
+                        Text(
+                            text = "বাছাই ➔",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF1D4ED8)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
                 OutlinedTextField(
                     value = locationName,
                     onValueChange = { locationName = it },
-                    placeholder = { Text("যেমন: ঢাকা মেডিকেল কলেজ / ধানমন্ডি") },
+                    placeholder = { Text("অথবা নিজে হাসপাতালের নাম লিখুন...") },
                     modifier = Modifier.fillMaxWidth().testTag("input_hospital_name"),
                     singleLine = true
                 )
 
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // 7. Device Location Permission Switch
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color(0xFFF7F7F7), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.LocationOn,
-                                contentDescription = null,
-                                tint = Color(0xFFC62828),
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "ডিভাইসের অবস্থান ব্যবহার",
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp
-                            )
-                        }
+                if (!detectedAddressSnippet.isNullOrBlank() && locationName != detectedAddressSnippet) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFFE8F5E9))
+                            .clickable { locationName = detectedAddressSnippet!! }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
                         Text(
-                            text = if (requestLat != null) "বর্তমান অবস্থান চিহ্নিত হয়েছে" else "৩০ কিমি রিয়েল অ্যালার্টের জন্য আবশ্যক",
-                            fontSize = 11.sp,
-                            color = if (requestLat != null) Color(0xFF2E7D32) else Color(0xFF777777)
+                            text = "📍 জিপিএস সনাক্ত এলাকা: $detectedAddressSnippet (ট্যাপ করে বসান)",
+                            fontSize = 12.sp,
+                            color = Color(0xFF1B5E20),
+                            fontWeight = FontWeight.Medium
                         )
                     }
-                    Switch(
-                        checked = useDeviceLocation,
-                        onCheckedChange = { checked ->
-                            if (checked) {
-                                val hasFine = ContextCompat.checkSelfPermission(
-                                    context, Manifest.permission.ACCESS_FINE_LOCATION
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (hasFine) {
-                                    useDeviceLocation = true
-                                    fetchCurrentCoordinates(context) { lat, lon ->
-                                        requestLat = lat
-                                        requestLon = lon
-                                    }
-                                } else {
-                                    locationPermissionLauncher.launch(
-                                        arrayOf(
-                                            Manifest.permission.ACCESS_FINE_LOCATION,
-                                            Manifest.permission.ACCESS_COARSE_LOCATION
-                                        )
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // 7. Advanced Device Location Card with Accuracy, Maps & Geocoding
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (requestLat != null) Color(0xFFF1F8E9) else Color(0xFFF7F7F7)
+                    ),
+                    border = BorderStroke(
+                        1.dp,
+                        if (requestLat != null) Color(0xFFA5D6A7) else Color(0xFFE0E0E0)
+                    )
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.LocationOn,
+                                        contentDescription = null,
+                                        tint = if (requestLat != null) Color(0xFF2E7D32) else Color(0xFFC62828),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "সঠিক জিপিএস অবস্থান সংযুক্তি",
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp
                                     )
                                 }
-                            } else {
-                                useDeviceLocation = false
-                                requestLat = null
-                                requestLon = null
+                                Text(
+                                    text = if (requestLat != null) {
+                                        "লাইভ জিপিএস সক্রিয় 🟢 ${GeoUtils.formatAccuracyBengali(requestAccuracy)}"
+                                    } else {
+                                        "কাছাকাছি ৩০ কিমি রক্তদাতাদের নির্ভুল সতর্কতা পাঠাতে আবশ্যক"
+                                    },
+                                    fontSize = 11.sp,
+                                    color = if (requestLat != null) Color(0xFF2E7D32) else Color(0xFF666666)
+                                )
                             }
-                        },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFFC62828)),
-                        modifier = Modifier.testTag("switch_device_location")
-                    )
+                            Switch(
+                                checked = useDeviceLocation,
+                                onCheckedChange = { checked ->
+                                    if (checked) {
+                                        val hasFine = ContextCompat.checkSelfPermission(
+                                            context, Manifest.permission.ACCESS_FINE_LOCATION
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (hasFine) {
+                                            useDeviceLocation = true
+                                            detectAccurateLocation()
+                                        } else {
+                                            locationPermissionLauncher.launch(
+                                                arrayOf(
+                                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                                )
+                                            )
+                                        }
+                                    } else {
+                                        useDeviceLocation = false
+                                        requestLat = null
+                                        requestLon = null
+                                        requestAccuracy = null
+                                    }
+                                },
+                                colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFFC62828)),
+                                modifier = Modifier.testTag("switch_device_location")
+                            )
+                        }
+
+                        if (useDeviceLocation && requestLat != null) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            HorizontalDivider(color = Color(0xFFC8E6C9), thickness = 0.8.dp)
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            Text(
+                                text = if (!detectedAddressSnippet.isNullOrBlank()) "📍 $detectedAddressSnippet" else "📍 জিপিএস কোঅর্ডিনেট সংরক্ষিত (${String.format(java.util.Locale.US, "%.4f, %.4f", requestLat, requestLon)})",
+                                fontSize = 12.sp,
+                                color = Color(0xFF1B5E20),
+                                fontWeight = FontWeight.Medium
+                            )
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    onClick = { detectAccurateLocation() },
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    enabled = !isDetectingLocation,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    if (isDetectingLocation) {
+                                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                    } else {
+                                        Text("🔄 জিপিএস রিফ্রেশ", fontSize = 11.sp)
+                                    }
+                                }
+
+                                Button(
+                                    onClick = {
+                                        GeoUtils.openGoogleMapsDirections(
+                                            context = context,
+                                            lat = requestLat!!,
+                                            lon = requestLon!!,
+                                            label = locationName.ifBlank { "রক্তদানের স্থান" }
+                                        )
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF15803D)),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.weight(1.2f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Map,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                        tint = Color.White
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("🗺️ ম্যাপে দেখুন", fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(24.dp))
@@ -551,18 +744,5 @@ private fun BloodGroupSelectButton(
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
             fontSize = 15.sp
         )
-    }
-}
-
-private fun fetchCurrentCoordinates(context: Context, onLocationFound: (Double, Double) -> Unit) {
-    try {
-        val client = LocationServices.getFusedLocationProviderClient(context)
-        client.lastLocation.addOnSuccessListener { loc: Location? ->
-            if (loc != null) {
-                onLocationFound(loc.latitude, loc.longitude)
-            }
-        }
-    } catch (e: SecurityException) {
-        // Ignored if permission was just revoked
     }
 }

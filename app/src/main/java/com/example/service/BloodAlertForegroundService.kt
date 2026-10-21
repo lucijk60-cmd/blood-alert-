@@ -194,8 +194,7 @@ class BloodAlertForegroundService : Service() {
                                 continue
                             }
 
-                            // Priority 2: Coordinate validation & 30 km radius check
-                            // Do NOT alert everyone blindly if coordinates are missing or invalid!
+                            // Calculate distance if coordinates are available (for rich notification display)
                             val locPrefs = getSharedPreferences("user_location_prefs", Context.MODE_PRIVATE)
                             val savedLat = if (locPrefs.contains("last_lat")) locPrefs.getFloat("last_lat", 0f).toDouble() else null
                             val savedLon = if (locPrefs.contains("last_lon")) locPrefs.getFloat("last_lon", 0f).toDouble() else null
@@ -203,35 +202,19 @@ class BloodAlertForegroundService : Service() {
                             val isDonorLocationValid = isValidCoordinate(savedLat, savedLon)
                             val isPatientLocationValid = isValidCoordinate(req.latitude, req.longitude)
 
-                            if (!isDonorLocationValid || !isPatientLocationValid) {
-                                Log.w(TAG, "অবস্থান অনুপলব্ধ বা ভুল (ডোনার: $savedLat, $savedLon; রোগী: ${req.latitude}, ${req.longitude})। ৩০ কিমি যাচাই অসম্ভব, অ্যালার্ট এড়িয়ে যাওয়া হলো।")
-                                continue
+                            var calculatedDist: Double? = null
+                            if (isDonorLocationValid && isPatientLocationValid) {
+                                calculatedDist = GeoUtils.calculateDistanceKm(
+                                    savedLat!!,
+                                    savedLon!!,
+                                    req.latitude!!,
+                                    req.longitude!!
+                                )
                             }
 
-                            val calculatedDist = GeoUtils.calculateDistanceKm(
-                                savedLat!!,
-                                savedLon!!,
-                                req.latitude!!,
-                                req.longitude!!
-                            )
-
-                            if (calculatedDist > GeoUtils.ALERT_RADIUS_KM) {
-                                Log.i(TAG, "আবেদনটি ${calculatedDist} কিমি দূরে (>৩০ কিমি)। অ্যালার্ট বাদ দেওয়া হলো।")
-                                continue
-                            }
-
-                            // Blood compatibility check if donor profile cached
-                            val cachedBloodGroup = locPrefs.getString("cached_blood_group", null)
-                            if (!cachedBloodGroup.isNullOrBlank()) {
-                                if (!GeoUtils.isBloodCompatible(cachedBloodGroup, req.bloodGroup)) {
-                                    Log.d(TAG, "রক্তের গ্রুপ অসামঞ্জস্যপূর্ণ (ডোনার: $cachedBloodGroup, রোগী: ${req.bloodGroup})। অ্যালার্ট বাদ।")
-                                    continue
-                                }
-                            }
-
-                            // Priority 1: Atomic reservation so neither Foreground Service, FCM, nor UI alerts twice
+                            // Atomic reservation so neither Foreground Service, FCM, nor UI alerts twice
                             if (!claimAlertNotification(applicationContext, req.requestId)) {
-                                Log.d(TAG, "আবেদন (${req.requestId}) ইতিমধ্যে অ্যালার্ট দেওয়া হয়েছে।")
+                                Log.d(TAG, "আবেদন (${req.requestId}) ইতিমধ্যে নোটিফিকেশন দেওয়া হয়েছে।")
                                 continue
                             }
 

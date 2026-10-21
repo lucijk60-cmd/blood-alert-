@@ -22,9 +22,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -229,6 +231,42 @@ fun EmergencyAlertCard(
                     modifier = Modifier.weight(1f)
                 ) {
                     Text("WhatsApp", fontSize = 13.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            // Google Maps Directions Button (if coordinates present)
+            if (request.latitude != null && request.longitude != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = {
+                        EmergencySoundHelper.stopEmergencyAlarm()
+                        com.example.util.GeoUtils.openGoogleMapsDirections(
+                            context = context,
+                            lat = request.latitude,
+                            lon = request.longitude,
+                            label = "${request.patientName} (${request.bloodGroup} রক্ত প্রয়োজন)"
+                        )
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF60A5FA)),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF3B82F6)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Directions,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = Color(0xFF60A5FA)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "📍 গুগল ম্যাপে অবস্থান ও দিকনির্দেশনা দেখুন",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF60A5FA)
+                    )
                 }
             }
 
