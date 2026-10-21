@@ -721,6 +721,103 @@ fun BloodRequestScreen(
             }
         )
     }
+
+    // Curated Bangladesh Hospital / Medical Center Quick Selector Dialog
+    if (showHospitalDialog) {
+        val filteredHospitals = remember(hospitalSearchQuery) {
+            if (hospitalSearchQuery.isBlank()) {
+                GeoUtils.BANGLADESH_HOSPITALS
+            } else {
+                GeoUtils.BANGLADESH_HOSPITALS.filter {
+                    it.name.contains(hospitalSearchQuery, ignoreCase = true) ||
+                            it.district.contains(hospitalSearchQuery, ignoreCase = true) ||
+                            it.division.contains(hospitalSearchQuery, ignoreCase = true)
+                }
+            }
+        }
+
+        AlertDialog(
+            onDismissRequest = { showHospitalDialog = false },
+            title = {
+                Column {
+                    Text(
+                        text = "🏥 হাসপাতাল বা মেডিকেল কলেজ নির্বাচন",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF1D4ED8)
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = hospitalSearchQuery,
+                        onValueChange = { hospitalSearchQuery = it },
+                        placeholder = { Text("হাসপাতাল বা জেলা খুঁজুন...") },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xFF1D4ED8)) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                }
+            },
+            text = {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(350.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(filteredHospitals) { hosp ->
+                        Surface(
+                            onClick = {
+                                locationName = hosp.name
+                                requestLat = hosp.latitude
+                                requestLon = hosp.longitude
+                                useDeviceLocation = true
+                                showHospitalDialog = false
+                                hospitalSearchQuery = ""
+                                Toast.makeText(context, "নির্বাচিত: ${hosp.name}", Toast.LENGTH_SHORT).show()
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFFF8FAFC),
+                            border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = hosp.name,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF1E293B)
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "📍 ${hosp.district}, ${hosp.division}",
+                                        fontSize = 12.sp,
+                                        color = Color(0xFF64748B)
+                                    )
+                                    Text(
+                                        text = "ট্যাপ করে সিলেক্ট ➔",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF1D4ED8)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                OutlinedButton(onClick = { showHospitalDialog = false }) {
+                    Text("বন্ধ করুন")
+                }
+            }
+        )
+    }
 }
 
 @Composable
