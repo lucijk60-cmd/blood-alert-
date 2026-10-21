@@ -88,7 +88,11 @@ fun AdminControlScreen(
     val isSuperAdmin = AdminUser.isSuperAdmin(currentEmail)
 
     var selectedTabIndex by remember { mutableIntStateOf(0) }
-    val tabs = listOf("অ্যাপ আপডেট", "অ্যাডমিন তালিকা", "আবেদন পরিচালনা", "ডোনার ডিরেক্টরি")
+    val tabs = if (isSuperAdmin) {
+        listOf("অ্যাপ আপডেট ও কন্ট্রোল", "অ্যাডমিন তালিকা", "আবেদন পরিচালনা", "ডোনার ডিরেক্টরি")
+    } else {
+        listOf("অ্যানালিটিক্স ও আবেদন", "ডোনার ডিরেক্টরি")
+    }
 
     val updateConfig by repository.observeAppUpdateConfig().collectAsState(initial = null)
     val adminsList by repository.observeAdmins().collectAsState(initial = emptyList())
@@ -155,9 +159,9 @@ fun AdminControlScreen(
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = if (isSuperAdmin)
-                            "সুপার অ্যাডমিন ক্ষমতা সক্রিয়: আপনি অন্যান্য অ্যাডমিন যোগ বা অপসারণ করতে পারবেন। আপনার অ্যাকাউন্ট স্থায়ীভাবে সুরক্ষিত (কখনোই ডিলিট করা যাবে না)।"
+                            "সুপার অ্যাডমিন ক্ষমতা সক্রিয়: আপনি অ্যাপ আপডেট প্রকাশ, অ্যাডমিন রদবদল ও সার্বিক ওয়েবসাইট কন্ট্রোল করতে পারবেন।"
                         else
-                            "অ্যাডমিন মোড: আপনি রিকোয়েস্ট ও আপডেট পর্যবেক্ষণ করতে পারেন। তবে সুপার অ্যাডমিনকে মুছে ফেলা বা অ্যাডমিন রদবদল করার ক্ষমতা সংরক্ষিত।",
+                            "সাধারণ অ্যাডমিন মোড: আপনি শুধুমাত্র সক্রিয় রক্তের আবেদন ও মোট নিবন্ধিত রক্তদাতা দেখতে পারেন।",
                         fontSize = 12.sp,
                         color = if (isSuperAdmin) Color(0xFF1B5E20) else Color(0xFF92400E),
                         lineHeight = 16.sp
@@ -175,23 +179,54 @@ fun AdminControlScreen(
                 }
             }
 
-            when (selectedTabIndex) {
-                0 -> AppUpdateManagerTab(
-                    repository = repository,
-                    currentConfig = updateConfig,
-                    currentEmail = currentEmail
-                )
-                1 -> AdminManagementTab(
-                    repository = repository,
-                    admins = adminsList,
-                    currentEmail = currentEmail,
-                    isSuperAdmin = isSuperAdmin
-                )
-                2 -> ManageRequestsTab(
-                    repository = repository,
-                    requests = activeRequests
-                )
-                3 -> DonorsDirectoryTab(donors = allDonors)
+            if (isSuperAdmin) {
+                when (selectedTabIndex) {
+                    0 -> AppUpdateManagerTab(
+                        repository = repository,
+                        currentConfig = updateConfig,
+                        currentEmail = currentEmail
+                    )
+                    1 -> AdminManagementTab(
+                        repository = repository,
+                        admins = adminsList,
+                        currentEmail = currentEmail,
+                        isSuperAdmin = isSuperAdmin
+                    )
+                    2 -> ManageRequestsTab(
+                        repository = repository,
+                        requests = activeRequests
+                    )
+                    3 -> DonorsDirectoryTab(donors = allDonors)
+                }
+            } else {
+                when (selectedTabIndex) {
+                    0 -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Card(
+                                shape = RoundedCornerShape(12.dp),
+                                colors = CardDefaults.cardColors(containerColor = Color.White),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0))
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    Text("📊 অ্যাডমিন অ্যানালিটিক্স", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color(0xFF1E293B))
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Text("• সক্রিয় রক্তের আবেদন: ${GeoUtils.toBengaliNumber(activeRequests.size)} টি", fontSize = 14.sp, color = Color(0xFF334155))
+                                    Text("• মোট নিবন্ধিত রক্তদাতা: ${GeoUtils.toBengaliNumber(allDonors.size)} জন", fontSize = 14.sp, color = Color(0xFF334155))
+                                }
+                            }
+                            ManageRequestsTab(
+                                repository = repository,
+                                requests = activeRequests
+                            )
+                        }
+                    }
+                    1 -> DonorsDirectoryTab(donors = allDonors)
+                }
             }
         }
     }
