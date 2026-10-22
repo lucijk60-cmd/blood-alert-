@@ -75,6 +75,15 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- Firebase Cloud Messaging Push Service for background & closed app alerts -->
+        <service
+            android:name=".service.BloodAlertFCMService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
         <!-- Device Boot Receiver to auto-restart the alert monitor -->
         <receiver
             android:name=".service.BootReceiver"

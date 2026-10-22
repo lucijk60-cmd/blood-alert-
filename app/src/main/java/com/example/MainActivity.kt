@@ -238,6 +238,11 @@ fun MainApp() {
             }
         }
 
+        // Sync FCM push registration token with Firestore for background notifications
+        LaunchedEffect(uid) {
+            com.example.service.BloodAlertFCMService.syncFCMTokenWithFirestore(context, uid)
+        }
+
         // Cache donor profile so background service can check blood compatibility
         LaunchedEffect(profile) {
             profile?.let { p ->
