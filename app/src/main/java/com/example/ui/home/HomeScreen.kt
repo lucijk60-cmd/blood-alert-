@@ -432,61 +432,6 @@ fun HomeScreen(
                     }
                 }
 
-                // Notification status
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (hasNotificationPermission) Color(0xFFE8F5E9) else Color(0xFFFFF3E0)
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = if (hasNotificationPermission) Icons.Default.NotificationsActive else Icons.Default.NotificationsOff,
-                                contentDescription = null,
-                                tint = if (hasNotificationPermission) Color(0xFF2E7D32) else Color(0xFFE65100),
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    text = if (hasNotificationPermission) "জরুরি নোটিফিকেশন চালু আছে" else "নোটিফিকেশন বন্ধ আছে",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (hasNotificationPermission) Color(0xFF1B5E20) else Color(0xFFBF360C)
-                                )
-                                Text(
-                                    text = if (hasNotificationPermission) "জরুরি রক্তের অ্যালার্ট সাথে সাথে পাবেন" else "৩০ কিমি এর অ্যালার্ট পেতে অনুমতি দিন",
-                                    fontSize = 11.sp,
-                                    color = Color(0xFF555555)
-                                )
-                            }
-                        }
-
-                        if (!hasNotificationPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            Button(
-                                onClick = {
-                                    notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                },
-                                shape = RoundedCornerShape(8.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE65100)),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                            ) {
-                                Text("অনুমতি দিন", fontSize = 12.sp)
-                            }
-                        }
-                    }
-                }
 
                 // Enhanced Real-Time Location status banner
                 Card(

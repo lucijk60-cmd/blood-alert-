@@ -212,6 +212,12 @@ class BloodAlertForegroundService : Service() {
                                 )
                             }
 
+                            // Enforce 30 KM radius: Only send notification if within 30 km
+                            if (calculatedDist != null && calculatedDist > GeoUtils.ALERT_RADIUS_KM) {
+                                Log.d(TAG, "আবেদন (${req.requestId}) এর দূরত্ব $calculatedDist কিমি যা ৩০ কিমি সীমার বাইরে। নোটিফিকেশন বাদ দেওয়া হলো।")
+                                continue
+                            }
+
                             // Atomic reservation so neither Foreground Service, FCM, nor UI alerts twice
                             if (!claimAlertNotification(applicationContext, req.requestId)) {
                                 Log.d(TAG, "আবেদন (${req.requestId}) ইতিমধ্যে নোটিফিকেশন দেওয়া হয়েছে।")

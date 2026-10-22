@@ -256,7 +256,7 @@ private fun AppUpdateManagerTab(
         )
     }
     var releaseNotesInput by remember(currentConfig) {
-        mutableStateOf(currentConfig?.releaseNotes ?: "নতুন আপডেট: সরাসরি ফুল-স্ক্রিন এলার্ট ও সুপার অ্যাডমিন প্যানেল যুক্ত করা হয়েছে।")
+        mutableStateOf(currentConfig?.releaseNotes ?: "নতুন আপডেট: জরুরি রক্তের আবেদন নোটিফিকেশন ও দ্রুত হোয়াটসঅ্যাপ সংযোগ সুবিধা।")
     }
     var forceUpdateInput by remember(currentConfig) {
         mutableStateOf(currentConfig?.forceUpdate ?: false)

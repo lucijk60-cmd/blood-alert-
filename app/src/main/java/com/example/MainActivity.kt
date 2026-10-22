@@ -275,6 +275,11 @@ fun MainApp() {
                             )
                         }
 
+                        // Enforce 30 KM radius: Only notify if within 30 km
+                        if (dist != null && dist > GeoUtils.ALERT_RADIUS_KM) {
+                            continue
+                        }
+
                         // Atomic claim: if already notified by Background Service, this safely returns false
                         if (com.example.service.BloodAlertForegroundService.claimAlertNotification(context, req.requestId)) {
                             EmergencyNotificationHelper.sendEmergencyAlertNotification(
