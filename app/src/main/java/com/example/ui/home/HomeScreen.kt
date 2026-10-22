@@ -312,7 +312,7 @@ fun HomeScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = if (isSuperAdmin) "👑 সুপার অ্যাডমিন কন্ট্রোল ও আপডেট পাবলিশার" else "🛡️ অ্যাডমিন ড্যাশবোর্ড ও আপডেট",
+                                text = if (isSuperAdmin) "👑 সুপার অ্যাডমিন কন্ট্রোল প্যানেল" else "🛡️ অ্যাডমিন ড্যাশবোর্ড",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (isSuperAdmin) Color(0xFF1B5E20) else Color(0xFF311B92)

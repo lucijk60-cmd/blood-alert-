@@ -65,9 +65,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.BuildConfig
 import com.example.data.model.AdminUser
-import com.example.data.model.AppUpdateConfig
 import com.example.data.model.BloodRequest
 import com.example.data.repository.BloodAlertRepository
 import com.example.util.EmergencyNotificationHelper
@@ -89,12 +87,11 @@ fun AdminControlScreen(
 
     var selectedTabIndex by remember { mutableIntStateOf(0) }
     val tabs = if (isSuperAdmin) {
-        listOf("অ্যাপ আপডেট ও কন্ট্রোল", "অ্যাডমিন তালিকা", "আবেদন পরিচালনা", "ডোনার ডিরেক্টরি")
+        listOf("অ্যাডমিন তালিকা", "আবেদন পরিচালনা", "ডোনার ডিরেক্টরি")
     } else {
         listOf("অ্যানালিটিক্স ও আবেদন", "ডোনার ডিরেক্টরি")
     }
 
-    val updateConfig by repository.observeAppUpdateConfig().collectAsState(initial = null)
     val adminsList by repository.observeAdmins().collectAsState(initial = emptyList())
     val activeRequests by repository.observeActiveRequests().collectAsState(initial = emptyList())
     val allDonors by repository.observeAllDonors().collectAsState(initial = emptyList())
@@ -159,7 +156,7 @@ fun AdminControlScreen(
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = if (isSuperAdmin)
-                            "সুপার অ্যাডমিন ক্ষমতা সক্রিয়: আপনি অ্যাপ আপডেট প্রকাশ, অ্যাডমিন রদবদল ও সার্বিক ওয়েবসাইট কন্ট্রোল করতে পারবেন।"
+                            "সুপার অ্যাডমিন ক্ষমতা সক্রিয়: আপনি অ্যাডমিন রদবদল, আবেদন পরিচালনা ও সার্বিক ড্যাশবোর্ড কন্ট্রোল করতে পারবেন।"
                         else
                             "সাধারণ অ্যাডমিন মোড: আপনি শুধুমাত্র সক্রিয় রক্তের আবেদন ও মোট নিবন্ধিত রক্তদাতা দেখতে পারেন।",
                         fontSize = 12.sp,
@@ -181,22 +178,17 @@ fun AdminControlScreen(
 
             if (isSuperAdmin) {
                 when (selectedTabIndex) {
-                    0 -> AppUpdateManagerTab(
-                        repository = repository,
-                        currentConfig = updateConfig,
-                        currentEmail = currentEmail
-                    )
-                    1 -> AdminManagementTab(
+                    0 -> AdminManagementTab(
                         repository = repository,
                         admins = adminsList,
                         currentEmail = currentEmail,
                         isSuperAdmin = isSuperAdmin
                     )
-                    2 -> ManageRequestsTab(
+                    1 -> ManageRequestsTab(
                         repository = repository,
                         requests = activeRequests
                     )
-                    3 -> DonorsDirectoryTab(donors = allDonors)
+                    2 -> DonorsDirectoryTab(donors = allDonors)
                 }
             } else {
                 when (selectedTabIndex) {
@@ -232,167 +224,6 @@ fun AdminControlScreen(
     }
 }
 
-/**
- * Tab 1: In-App APK Update Publisher
- */
-@Composable
-private fun AppUpdateManagerTab(
-    repository: BloodAlertRepository,
-    currentConfig: AppUpdateConfig?,
-    currentEmail: String
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-
-    var versionCodeInput by remember(currentConfig) {
-        mutableStateOf((currentConfig?.latestVersionCode ?: (BuildConfig.VERSION_CODE + 1L)).toString())
-    }
-    var versionNameInput by remember(currentConfig) {
-        mutableStateOf(currentConfig?.latestVersionName ?: "1.1")
-    }
-    var downloadUrlInput by remember(currentConfig) {
-        mutableStateOf(
-            currentConfig?.apkDownloadUrl ?: "https://ais-pre-gxvkcnzzssukodnc4psclm-689849271941.europe-west1.run.app/BloodAlert.apk"
-        )
-    }
-    var releaseNotesInput by remember(currentConfig) {
-        mutableStateOf(currentConfig?.releaseNotes ?: "নতুন আপডেট: জরুরি রক্তের আবেদন নোটিফিকেশন ও দ্রুত হোয়াটসঅ্যাপ সংযোগ সুবিধা।")
-    }
-    var forceUpdateInput by remember(currentConfig) {
-        mutableStateOf(currentConfig?.forceUpdate ?: false)
-    }
-    var isPublishing by remember { mutableStateOf(false) }
-
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        item {
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0))
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = Color(0xFFC62828))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("ইন-অ্যাপ সরাসরি APK আপডেট পাবলিশার", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1E293B))
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        "এখান থেকে নতুন ভার্সন প্রকাশ করলে প্রতিটি ব্যবহারকারীর মোবাইল অ্যাপে সরাসরি পপআপ আসবে এবং ১-ক্লিকে অ্যাপের ভিতর থেকেই আপডেট হয়ে যাবে।",
-                        fontSize = 12.sp,
-                        color = Color(0xFF64748B),
-                        lineHeight = 16.sp
-                    )
-                }
-            }
-        }
-
-        item {
-            Card(
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0))
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text("আপডেট কনফিগারেশন ফর্ম", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFF334155))
-
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = versionCodeInput,
-                            onValueChange = { versionCodeInput = it },
-                            label = { Text("ভার্সন কোড (যেমন: 2)") },
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = versionNameInput,
-                            onValueChange = { versionNameInput = it },
-                            label = { Text("ভার্সন নাম (যেমন: 1.1)") },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = downloadUrlInput,
-                        onValueChange = { downloadUrlInput = it },
-                        label = { Text("সরাসরি APK ডাউনলোড লিঙ্ক (URL)") },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    OutlinedTextField(
-                        value = releaseNotesInput,
-                        onValueChange = { releaseNotesInput = it },
-                        label = { Text("নতুন আপডেটের বিবরণী (Change Log)") },
-                        modifier = Modifier.fillMaxWidth(),
-                        minLines = 3
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column {
-                            Text("বাধ্যতামূলক আপডেট (Force Update)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            Text("চালু রাখলে আপডেট ছাড়া অ্যাপ খোলা যাবে না", fontSize = 11.sp, color = Color(0xFF64748B))
-                        }
-                        Switch(
-                            checked = forceUpdateInput,
-                            onCheckedChange = { forceUpdateInput = it },
-                            colors = SwitchDefaults.colors(checkedThumbColor = Color(0xFFC62828), checkedTrackColor = Color(0xFFFFCDD2))
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    Button(
-                        onClick = {
-                            val code = versionCodeInput.toLongOrNull() ?: 2L
-                            val config = AppUpdateConfig(
-                                latestVersionCode = code,
-                                latestVersionName = versionNameInput.trim(),
-                                apkDownloadUrl = downloadUrlInput.trim(),
-                                releaseNotes = releaseNotesInput.trim(),
-                                forceUpdate = forceUpdateInput,
-                                updatedBy = currentEmail
-                            )
-                            isPublishing = true
-                            scope.launch {
-                                val res = repository.publishAppUpdate(config)
-                                isPublishing = false
-                                res.onSuccess {
-                                    Toast.makeText(context, "সফলভাবে সকল ব্যবহারকারীদের জন্য আপডেট প্রকাশিত হয়েছে!", Toast.LENGTH_LONG).show()
-                                }.onFailure {
-                                    Toast.makeText(context, "আপডেট প্রকাশ ব্যর্থ: ${it.message}", Toast.LENGTH_LONG).show()
-                                }
-                            }
-                        },
-                        enabled = !isPublishing,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .testTag("publish_update_button"),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        if (isPublishing) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White)
-                        } else {
-                            Text("🚀 এখনই সকল অ্যাপে ইন-অ্যাপ আপডেট পাঠান", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
 
 /**
  * Tab 2: Admin Management (Protected by Super Admin)

@@ -59,7 +59,6 @@ import com.example.ui.home.HomeScreen
 import com.example.ui.profile.DonorProfileDialog
 import com.example.ui.request.BloodRequestScreen
 import com.example.ui.theme.MyApplicationTheme
-import com.example.ui.update.InAppUpdateDialog
 import com.example.util.EmergencyNotificationHelper
 import com.example.util.GeoUtils
 import com.example.util.LocationDetails
@@ -124,9 +123,7 @@ fun MainApp() {
         val adminsList by repository.observeAdmins().collectAsState(initial = emptyList())
         val isAdmin = isSuperAdmin || adminsList.any { it.email.equals(currentEmail, ignoreCase = true) }
 
-        // In-App Update state
-        val updateConfig by repository.observeAppUpdateConfig().collectAsState(initial = null)
-        var dismissedUpdateVersionCode by remember { mutableStateOf<Long?>(null) }
+
 
         // Navigation state: 0 = Home, 1 = Blood Request Form, 2 = Donor Health Chat, 3 = Admin
         var selectedTab by remember { mutableIntStateOf(0) }
@@ -491,15 +488,7 @@ fun MainApp() {
                 )
             }
 
-            // In-App Direct APK Update Dialog
-            updateConfig?.let { cfg ->
-                if (cfg.latestVersionCode > BuildConfig.VERSION_CODE && dismissedUpdateVersionCode != cfg.latestVersionCode) {
-                    InAppUpdateDialog(
-                        config = cfg,
-                        onDismiss = { dismissedUpdateVersionCode = cfg.latestVersionCode }
-                    )
-                }
-            }
+
         }
     }
 }
