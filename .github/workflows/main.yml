@@ -1,14 +1,14 @@
 name: Android CI
 
 'on':
-workflow_dispatch:
+  workflow_dispatch:
 
 jobs:
-validate:
-runs-on: ubuntu-latest
-steps:
-- name: Checkout repository
-uses: actions/checkout@v4
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-  - name: Verify workflow
-    run: echo "Android CI workflow is valid"
+      - name: Verify workflow
+        run: echo "Android CI workflow is valid"
