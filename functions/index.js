@@ -2,13 +2,16 @@
  * Firebase Cloud Functions v2 for Blood Donor Alert (30km Radius Filtering)
  *
  * Responsibilities:
- * 1. Automatically triggers on new emergency blood request creation (`requests/{requestId}`).
- * 2. Validates coordinates to prevent Null Island or invalid alerts.
+ * 1. Triggers on new emergency blood request creation (`requests/{requestId}`).
+ * 2. Validates coordinates (no Null Island / invalid values). Accepts numbers,
+ *    numeric strings and Firestore GeoPoint-like objects.
  * 3. Excludes the author/creator of the request.
- * 4. Filters eligible donors within strict 30 km radius using Haversine calculation.
- * 5. Filters donors by clinical blood compatibility (e.g. O+ recipient gets O+ or O- donors).
- * 6. Dispatches high-priority FCM data payload for direct full-screen screen popup and alarm.
- * 7. Automatically prunes unregistered or invalid FCM tokens.
+ * 4. Filters eligible donors within a strict 30 km radius (Haversine).
+ * 5. Filters donors by clinical blood compatibility.
+ *    - Missing/invalid blood group on the request  -> abort (no default group).
+ *    - Missing/invalid blood group on the donor    -> donor is skipped.
+ * 6. Sends a high-priority FCM data message per donor (includes distanceKm).
+ * 7. Prunes unregistered or invalid FCM tokens.
  */
 
 const { onDocumentCreated } = require("firebase-functions/v2/firestore");
@@ -21,9 +24,10 @@ const db = admin.firestore();
 
 const ALERT_RADIUS_KM = 30.0;
 const EARTH_RADIUS_KM = 6371.0;
+const VALID_GROUPS = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"];
 
 /**
- * Calculates great-circle distance between two GPS coordinates in kilometers.
+ * Great-circle distance between two GPS coordinates in kilometers.
  */
 function calculateDistanceKm(lat1, lon1, lat2, lon2) {
   const dLat = (lat2 - lat1) * (Math.PI / 180);
@@ -39,32 +43,69 @@ function calculateDistanceKm(lat1, lon1, lat2, lon2) {
 }
 
 /**
- * Validates GPS coordinates to ensure they are real geographical coordinates.
- * Excludes Null Island (0.0, 0.0), NaNs, and out-of-range values.
+ * Converts a value (number or numeric string) to a finite number, else null.
+ */
+function toNumber(value) {
+  if (typeof value === "number") return isFinite(value) ? value : null;
+  if (typeof value === "string" && value.trim() !== "") {
+    const n = Number(value.trim());
+    return isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+/**
+ * Reads latitude/longitude from a document. Supports:
+ * - latitude / longitude fields (number or numeric string)
+ * - a Firestore GeoPoint stored in `location`
+ * Returns { lat, lon } or null if invalid.
+ */
+function extractCoordinates(data) {
+  if (!data) return null;
+
+  let lat = toNumber(data.latitude);
+  let lon = toNumber(data.longitude);
+
+  if ((lat === null || lon === null) && data.location) {
+    const gLat = toNumber(data.location.latitude ?? data.location._latitude);
+    const gLon = toNumber(data.location.longitude ?? data.location._longitude);
+    if (gLat !== null && gLon !== null) {
+      lat = gLat;
+      lon = gLon;
+    }
+  }
+
+  if (!isValidCoordinate(lat, lon)) return null;
+  return { lat, lon };
+}
+
+/**
+ * Excludes Null Island (0, 0), NaNs and out-of-range values.
  */
 function isValidCoordinate(lat, lon) {
-  if (lat == null || lon == null) return false;
   if (typeof lat !== "number" || typeof lon !== "number") return false;
-  if (isNaN(lat) || isNaN(lon) || !isFinite(lat) || !isFinite(lon)) return false;
+  if (!isFinite(lat) || !isFinite(lon)) return false;
   if (lat === 0.0 && lon === 0.0) return false;
   return lat >= -90.0 && lat <= 90.0 && lon >= -180.0 && lon <= 180.0;
 }
 
 /**
- * Checks clinical blood compatibility for transfusion:
- * - O- can donate to everyone
- * - O+ can donate to O+, A+, B+, AB+
- * - A- can donate to A-, A+, AB-, AB+
- * - A+ can donate to A+, AB+
- * - B- can donate to B-, B+, AB-, AB+
- * - B+ can donate to B+, AB+
- * - AB- can donate to AB-, AB+
- * - AB+ can only donate to AB+
+ * Normalizes a blood group string. Returns e.g. "AB-" or null if invalid.
+ */
+function normalizeBloodGroup(value) {
+  if (typeof value !== "string") return null;
+  const g = value.trim().toUpperCase().replace(/\s+/g, "");
+  return VALID_GROUPS.includes(g) ? g : null;
+}
+
+/**
+ * Clinical blood compatibility (donor -> patient).
+ * Both groups must be valid; otherwise returns false.
  */
 function isBloodCompatible(donorGroup, patientGroup) {
-  if (!donorGroup || !patientGroup) return true;
-  const d = donorGroup.trim().toUpperCase();
-  const p = patientGroup.trim().toUpperCase();
+  const d = normalizeBloodGroup(donorGroup);
+  const p = normalizeBloodGroup(patientGroup);
+  if (!d || !p) return false;
 
   if (d === p) return true;
 
@@ -91,8 +132,8 @@ function isBloodCompatible(donorGroup, patientGroup) {
 }
 
 /**
- * Primary Trigger: Sends 30km radius high-priority FCM notifications
- * when an emergency blood request document is created.
+ * Primary Trigger: 30km radius high-priority FCM alerts when an emergency
+ * blood request document is created.
  */
 exports.onEmergencyBloodRequestCreated = onDocumentCreated(
   {
@@ -109,29 +150,37 @@ exports.onEmergencyBloodRequestCreated = onDocumentCreated(
     const request = snapshot.data();
     const requestId = event.params.requestId;
 
-    if (!request || request.status !== "ACTIVE") {
-      logger.info(`Request ${requestId} is not ACTIVE. Skipping alert.`);
+    // Case-insensitive status check
+    const status = String(request?.status || "").trim().toUpperCase();
+    if (!request || status !== "ACTIVE") {
+      logger.info(`Request ${requestId} is not ACTIVE (status: ${request?.status}). Skipping alert.`);
       return;
     }
 
-    const patientLat = request.latitude;
-    const patientLon = request.longitude;
-    const creatorUid = request.userId;
-    const patientGroup = request.bloodGroup || "O+";
-
-    // Priority 2: Coordinate validation. Never blast all users without location verification!
-    if (!isValidCoordinate(patientLat, patientLon)) {
-      logger.warn(
-        `Invalid or missing patient coordinates for request ${requestId} (${patientLat}, ${patientLon}). Aborting FCM broadcast.`
+    // Blood group is REQUIRED. No default: a wrong group could harm the patient.
+    const patientGroup = normalizeBloodGroup(request.bloodGroup);
+    if (!patientGroup) {
+      logger.error(
+        `Request ${requestId} has missing/invalid bloodGroup (${request.bloodGroup}). Aborting FCM broadcast.`
       );
       return;
     }
+
+    // Coordinate validation. Never blast users without a verified location.
+    const patientCoords = extractCoordinates(request);
+    if (!patientCoords) {
+      logger.warn(
+        `Invalid or missing patient coordinates for request ${requestId}. Aborting FCM broadcast.`
+      );
+      return;
+    }
+    const { lat: patientLat, lon: patientLon } = patientCoords;
+    const creatorUid = request.userId;
 
     logger.info(
       `Processing 30km emergency alert for request ${requestId} (${patientGroup}) at (${patientLat}, ${patientLon})`
     );
 
-    // Fetch active available donors who have notifications enabled
     const donorsSnapshot = await db
       .collection("users")
       .where("isAvailableDonor", "==", true)
@@ -143,140 +192,137 @@ exports.onEmergencyBloodRequestCreated = onDocumentCreated(
       return;
     }
 
-    const matchedTokens = [];
-    const tokenToUserMap = new Map();
+    // token -> { distanceKm, userIds[] }  (dedupes tokens shared by several users)
+    const tokenInfo = new Map();
 
     donorsSnapshot.forEach((doc) => {
       const donor = doc.data();
 
-      // Priority 4: Exclude the creator from getting an alert on their own phone
-      if (donor.userId === creatorUid || doc.id === creatorUid) {
-        return;
-      }
+      // Exclude the request creator
+      if (donor.userId === creatorUid || doc.id === creatorUid) return;
 
-      // Verify donor has valid coordinates
-      if (!isValidCoordinate(donor.latitude, donor.longitude)) {
-        return;
-      }
+      // Donor must have a valid blood group and be compatible
+      if (!isBloodCompatible(donor.bloodGroup, patientGroup)) return;
 
-      // Check 30 km radius
+      // Donor must have valid coordinates
+      const donorCoords = extractCoordinates(donor);
+      if (!donorCoords) return;
+
       const distance = calculateDistanceKm(
         patientLat,
         patientLon,
-        donor.latitude,
-        donor.longitude
+        donorCoords.lat,
+        donorCoords.lon
       );
+      if (distance > ALERT_RADIUS_KM) return;
 
-      if (distance > ALERT_RADIUS_KM) {
-        return;
-      }
-
-      // Check blood compatibility
-      if (donor.bloodGroup && !isBloodCompatible(donor.bloodGroup, patientGroup)) {
-        return;
-      }
-
-      // Validate FCM token
-      if (donor.fcmToken && typeof donor.fcmToken === "string" && donor.fcmToken.trim().length > 10) {
+      // Valid FCM token
+      if (
+        typeof donor.fcmToken === "string" &&
+        donor.fcmToken.trim().length > 10
+      ) {
         const token = donor.fcmToken.trim();
-        matchedTokens.push({
-          token: token,
-          distanceKm: distance,
-        });
-        tokenToUserMap.set(token, doc.id);
+        const existing = tokenInfo.get(token);
+        if (existing) {
+          existing.userIds.push(doc.id);
+          existing.distanceKm = Math.min(existing.distanceKm, distance);
+        } else {
+          tokenInfo.set(token, { distanceKm: distance, userIds: [doc.id] });
+        }
       }
     });
 
-    if (matchedTokens.length === 0) {
+    if (tokenInfo.size === 0) {
       logger.info(`No eligible donors found within 30km with valid FCM tokens for ${requestId}.`);
       return;
     }
 
     logger.info(
-      `Found ${matchedTokens.length} eligible donors within 30km for request ${requestId}. Preparing FCM dispatch...`
+      `Found ${tokenInfo.size} eligible devices within 30km for request ${requestId}. Preparing FCM dispatch...`
     );
 
-    // Send in chunks of 500 (FCM sendEachForMulticast maximum limit)
+    const baseData = {
+      requestId: String(requestId),
+      patientName: String(request.patientName || "জরুরি রোগী"),
+      bloodGroup: patientGroup,
+      bagsCount: String(request.bagsCount || 1),
+      locationName: String(request.locationName || "জরুরি বিভাগ / হাসপাতাল"),
+      whatsappNumber: String(request.whatsappNumber || ""),
+      reason: String(request.reason || ""),
+      latitude: String(patientLat),
+      longitude: String(patientLon),
+      alertType: "EMERGENCY_BLOOD_ALERT",
+      timestamp: String(Date.now()),
+    };
+
+    // One message per device so each donor gets their own distance.
+    // sendEach supports up to 500 messages per call.
+    const entries = Array.from(tokenInfo.entries());
     const chunkSize = 500;
-    const tokensOnly = matchedTokens.map((item) => item.token);
 
-    for (let i = 0; i < tokensOnly.length; i += chunkSize) {
-      const batchTokens = tokensOnly.slice(i, i + chunkSize);
+    for (let i = 0; i < entries.length; i += chunkSize) {
+      const chunk = entries.slice(i, i + chunkSize);
 
-      const message = {
+      const messages = chunk.map(([token, info]) => ({
+        token,
         data: {
-          requestId: String(requestId),
-          patientName: String(request.patientName || "জরুরি রোগী"),
-          bloodGroup: String(request.bloodGroup || "O+"),
-          bagsCount: String(request.bagsCount || 1),
-          locationName: String(request.locationName || "জরুরি বিভাগ / হাসপাতাল"),
-          whatsappNumber: String(request.whatsappNumber || ""),
-          reason: String(request.reason || ""),
-          latitude: String(patientLat),
-          longitude: String(patientLon),
-          alertType: "EMERGENCY_BLOOD_ALERT",
-          timestamp: String(Date.now()),
+          ...baseData,
+          distanceKm: info.distanceKm.toFixed(1),
         },
         android: {
           priority: "high",
-          ttl: 3600, // 1 hour
+          ttl: 3600 * 1000, // 1 hour (milliseconds in Admin SDK)
         },
-        tokens: batchTokens,
-      };
+      }));
 
       try {
-        const response = await admin.messaging().sendEachForMulticast(message);
+        const response = await admin.messaging().sendEach(messages);
         logger.info(
           `FCM batch dispatch result: ${response.successCount} succeeded, ${response.failureCount} failed.`
         );
 
-        // Cleanup dead/invalid tokens
+        // Prune dead/invalid tokens
         if (response.failureCount > 0) {
-          const deadTokens = [];
-          response.responses.forEach((resp, idx) => {
-            if (!resp.success) {
-              const errorCode = resp.error?.code;
-              if (
-                errorCode === "messaging/invalid-registration-token" ||
-                errorCode === "messaging/registration-token-not-registered"
-              ) {
-                deadTokens.push(batchTokens[idx]);
-              }
-            }
-          });
+          const batch = db.batch();
+          let pruned = 0;
 
-          if (deadTokens.length > 0) {
-            const batch = db.batch();
-            deadTokens.forEach((token) => {
-              const userId = tokenToUserMap.get(token);
-              if (userId) {
+          response.responses.forEach((resp, idx) => {
+            if (resp.success) return;
+            const errorCode = resp.error?.code;
+            if (
+              errorCode === "messaging/invalid-registration-token" ||
+              errorCode === "messaging/registration-token-not-registered"
+            ) {
+              const [, info] = chunk[idx];
+              info.userIds.forEach((userId) => {
                 batch.update(db.collection("users").doc(userId), {
                   fcmToken: admin.firestore.FieldValue.delete(),
                 });
-              }
-            });
+                pruned++;
+              });
+            }
+          });
+
+          if (pruned > 0) {
             await batch.commit();
-            logger.info(`Pruned ${deadTokens.length} expired FCM registration tokens.`);
+            logger.info(`Pruned ${pruned} expired FCM registration tokens.`);
           }
         }
       } catch (err) {
-        logger.error(`Error sending FCM batch:`, err);
+        logger.error("Error sending FCM batch:", err);
       }
     }
   }
 );
 
 /**
- * Health check & diagnostic endpoint for testing Server-Side FCM configuration.
+ * Health check & diagnostic endpoint.
  */
-exports.healthCheck = onRequest(
-  { region: "europe-west1" },
-  (req, res) => {
-    res.json({
-      status: "online",
-      service: "blood-donor-alert-fcm-server",
-      radiusKm: ALERT_RADIUS_KM,
-      timestamp: new Date().toISOString(),
-    });
-  }
-);
+exports.healthCheck = onRequest({ region: "europe-west1" }, (req, res) => {
+  res.json({
+    status: "online",
+    service: "blood-donor-alert-fcm-server",
+    radiusKm: ALERT_RADIUS_KM,
+    timestamp: new Date().toISOString(),
+  });
+});
