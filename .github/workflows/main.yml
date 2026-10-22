@@ -1,6 +1,6 @@
-name: Android CI
+name: Workflow Validation
 
-'on':
+on:
   workflow_dispatch:
 
 jobs:
@@ -11,4 +11,4 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Verify workflow
-        run: echo "Android CI workflow is valid"
+        run: echo "Workflow is valid"
