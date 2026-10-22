@@ -1,10 +1,15 @@
 name: Android CI
 
-on:
+'on':
 push:
-branches: ["main", "master", "develop"]
+branches:
+- main
+- master
+- develop
 pull_request:
-branches: ["main", "master"]
+branches:
+- main
+- master
 workflow_dispatch:
 
 permissions:
@@ -16,74 +21,46 @@ cancel-in-progress: true
 
 jobs:
 build:
-name: Build, Test & Package Android App
+name: Build and Test Blood Alert
 runs-on: ubuntu-latest
 timeout-minutes: 35
 
 steps:
   - name: Checkout Source Code
     uses: actions/checkout@v4
-    with:
-      fetch-depth: 1
 
   - name: Set up Java JDK 21
     uses: actions/setup-java@v4
     with:
       distribution: temurin
-      java-version: "21"
-      cache: gradle
+      java-version: '21'
 
-  - name: Validate Project Files
+  - name: Validate Android Project
     shell: bash
     run: |
       set -euo pipefail
-
       if [ ! -f gradlew ]; then
-        echo "::error::gradlew not found in repository root."
+        echo "::error::gradlew not found in repository root"
         exit 1
       fi
-
       if [ ! -d app ]; then
-        echo "::error::Android app directory not found."
+        echo "::error::app directory not found"
         exit 1
       fi
-
       chmod +x gradlew
-
-      echo "Project files validated."
-
-  - name: Configure Gemini API Secret
-    env:
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-    shell: bash
-    run: |
-      set -euo pipefail
-
-      if [ -n "${GEMINI_API_KEY:-}" ]; then
-        echo "Gemini API secret is configured."
-      else
-        echo "::warning::GEMINI_API_KEY is not configured. Features requiring it may not work."
-      fi
-
-      # Never print API keys or write them to a committed file.
-      # Configure the key through Gradle/environment variables
-      # only if the project explicitly supports this mechanism.
 
   - name: Check Firebase Configuration
     shell: bash
     run: |
-      set -euo pipefail
-
       if [ -f app/google-services.json ]; then
-        echo "Firebase google-services.json found."
+        echo "Firebase configuration file found"
       elif [ -f app/src/main/res/values/firebase_applet_config.xml ]; then
-        echo "Custom Firebase configuration file found."
-        echo "::warning::Verify that the app initializes Firebase using this configuration."
+        echo "Custom Firebase configuration file found"
       else
-        echo "::warning::Firebase configuration file was not found in the usual locations."
+        echo "::warning::Firebase configuration not found"
       fi
 
-  - name: Verify Gradle Wrapper
+  - name: Check Gradle
     run: ./gradlew --version
 
   - name: Run Unit Tests
@@ -92,20 +69,16 @@ steps:
   - name: Build Debug APK
     run: ./gradlew assembleDebug --stacktrace
 
-  - name: Verify APK Output
+  - name: Verify APK
     shell: bash
     run: |
       set -euo pipefail
-
-      APK_PATH="app/build/outputs/apk/debug"
-
-      if ! find "$APK_PATH" -maxdepth 1 -type f -name "*.apk" -print -quit 2>/dev/null | grep -q .; then
-        echo "::error::Debug APK was not generated."
+      APK_DIR="app/build/outputs/apk/debug"
+      if ! find "$APK_DIR" -maxdepth 1 -type f -name '*.apk' -print -quit 2>/dev/null | grep -q .; then
+        echo "::error::APK was not generated"
         exit 1
       fi
-
-      echo "Generated APK files:"
-      find "$APK_PATH" -maxdepth 1 -type f -name "*.apk" -print
+      echo "APK build successful"
 
   - name: Upload Debug APK
     uses: actions/upload-artifact@v4
@@ -115,11 +88,11 @@ steps:
       if-no-files-found: error
       retention-days: 14
 
-  - name: Upload Unit Test Reports
+  - name: Upload Test Reports
     if: always()
     uses: actions/upload-artifact@v4
     with:
-      name: BloodAlert-Unit-Test-Reports
+      name: BloodAlert-Test-Reports
       path: |
         app/build/reports/tests/testDebugUnitTest/
         app/build/test-results/testDebugUnitTest/*.xml
