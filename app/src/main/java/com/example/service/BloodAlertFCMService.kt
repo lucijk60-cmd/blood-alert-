@@ -52,7 +52,7 @@ class BloodAlertFCMService : FirebaseMessagingService() {
                 return
             }
 
-            FirebaseFirestore.getInstance().collection("users").document(uid)
+            com.example.data.repository.getAppFirestore(context).collection("users").document(uid)
                 .update("fcmToken", token)
                 .addOnSuccessListener {
                     Log.i(TAG, "FCM token successfully registered in Firestore for user: $uid")
@@ -64,6 +64,7 @@ class BloodAlertFCMService : FirebaseMessagingService() {
         }
     }
 
+    @Suppress("DEPRECATION")
     override fun onNewToken(token: String) {
         super.onNewToken(token)
         Log.i(TAG, "New FCM Token received: $token")

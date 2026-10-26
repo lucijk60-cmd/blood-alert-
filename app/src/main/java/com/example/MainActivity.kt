@@ -59,6 +59,7 @@ import com.example.ui.home.HomeScreen
 import com.example.ui.profile.DonorProfileDialog
 import com.example.ui.request.BloodRequestScreen
 import com.example.ui.theme.MyApplicationTheme
+import com.example.ui.update.InAppUpdateDialog
 import com.example.util.EmergencyNotificationHelper
 import com.example.util.GeoUtils
 import com.example.util.LocationDetails
@@ -79,6 +80,13 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
+        } else {
+            @Suppress("DEPRECATION")
+            window.addFlags(
+                android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                android.view.WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
+            )
         }
 
         enableEdgeToEdge()
@@ -165,6 +173,27 @@ fun MainApp() {
                         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     }
                 )
+            }
+        }
+
+        // Real-time App Update configuration
+        val updateConfig by repository.observeAppUpdateConfig().collectAsState(initial = null)
+        var dismissedUpdateVersionCode by remember { mutableStateOf(0L) }
+
+        // Android 13+ Notification permission launcher
+        val notificationLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            if (!granted) {
+                Toast.makeText(context, "জরুরি রক্তের নোটিফিকেশন পেতে অনুগ্রহ করে পারমিশন দিন।", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        LaunchedEffect(Unit) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
             }
         }
 
@@ -485,6 +514,19 @@ fun MainApp() {
                     request = alertReq,
                     distanceKm = alertDistanceKm,
                     onDismiss = { activeEmergencyAlert = null }
+                )
+            }
+
+            // In-App APK Update Dialog (shows when admin publishes newer version)
+            val currentUpdate = updateConfig
+            if (currentUpdate != null && currentUpdate.latestVersionCode > BuildConfig.VERSION_CODE.toLong() &&
+                (currentUpdate.forceUpdate || dismissedUpdateVersionCode != currentUpdate.latestVersionCode)
+            ) {
+                InAppUpdateDialog(
+                    config = currentUpdate,
+                    onDismiss = {
+                        dismissedUpdateVersionCode = currentUpdate.latestVersionCode
+                    }
                 )
             }
 

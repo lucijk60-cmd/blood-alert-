@@ -55,7 +55,7 @@ object DonorHealthChatService {
         } catch (e: Exception) {
             ""
         }
-        return if (buildKey != "MY_GEMINI_API_KEY") buildKey else ""
+        return if (buildKey.isNotBlank() && buildKey != "MY_GEMINI_API_KEY" && buildKey != "your_api_key_here") buildKey else ""
     }
 
     fun saveCustomApiKey(context: Context, key: String) {

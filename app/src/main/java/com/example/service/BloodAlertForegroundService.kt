@@ -69,10 +69,19 @@ class BloodAlertForegroundService : Service() {
         flags: Int,
         startId: Int
     ): Int {
-        startForeground(
-            SERVICE_NOTIFICATION_ID,
-            buildServiceNotification()
-        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            androidx.core.app.ServiceCompat.startForeground(
+                this,
+                SERVICE_NOTIFICATION_ID,
+                buildServiceNotification(),
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            )
+        } else {
+            startForeground(
+                SERVICE_NOTIFICATION_ID,
+                buildServiceNotification()
+            )
+        }
 
         val user = FirebaseAuth.getInstance().currentUser
         if (user != null && firestoreListener == null) {
@@ -113,7 +122,7 @@ class BloodAlertForegroundService : Service() {
         )
 
         return NotificationCompat.Builder(this, SERVICE_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setSmallIcon(com.example.R.drawable.ic_notification_blood)
             .setContentTitle("ব্লাড ডোনার অ্যালার্ট মনিটর সক্রিয় 🩸")
             .setContentText("জরুরি রক্তের আবেদনের জন্য সার্বক্ষণিক পর্যবেক্ষণ চলছে।")
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -127,7 +136,7 @@ class BloodAlertForegroundService : Service() {
         if (firestoreListener != null) return
 
         try {
-            val db = FirebaseFirestore.getInstance()
+            val db = com.example.data.repository.getAppFirestore(applicationContext)
 
             firestoreListener = db.collection("requests")
                 .whereEqualTo("status", "ACTIVE")

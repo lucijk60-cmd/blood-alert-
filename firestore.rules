@@ -16,7 +16,8 @@ service cloud.firestore {
     function isSuperAdmin() {
       return isSignedIn() &&
              request.auth.token.email != null &&
-             request.auth.token.email == 'jabedbsjb5.ss@gmail.com';
+             (request.auth.token.email == 'boshir5747@gmail.com' ||
+              request.auth.token.email == 'jabedbsjb5.ss@gmail.com');
     }
 
     // Regular admin check
@@ -84,7 +85,7 @@ service cloud.firestore {
     match /admins/{adminEmail} {
       allow read: if isSignedIn();
       allow create, update: if isSuperAdmin();
-      allow delete: if isSuperAdmin() && adminEmail != 'jabedbsjb5.ss@gmail.com';
+      allow delete: if isSuperAdmin() && adminEmail != 'boshir5747@gmail.com' && adminEmail != 'jabedbsjb5.ss@gmail.com';
     }
   }
 }

@@ -142,7 +142,7 @@ object GeoUtils {
         if (!Geocoder.isPresent()) return@withContext null
 
         try {
-            val geocoder = Geocoder(context, Locale("bn", "BD"))
+            val geocoder = Geocoder(context, Locale.forLanguageTag("bn-BD"))
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 suspendCoroutine { cont ->

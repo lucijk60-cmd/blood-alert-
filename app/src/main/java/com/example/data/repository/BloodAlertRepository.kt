@@ -17,11 +17,7 @@ import kotlinx.coroutines.tasks.await
 
 class BloodAlertRepository(private val db: FirebaseFirestore) {
 
-    constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
-    )
+    constructor(context: Context) : this(getAppFirestore(context))
 
     private val auth = FirebaseAuth.getInstance()
 
@@ -262,7 +258,7 @@ class BloodAlertRepository(private val db: FirebaseFirestore) {
      */
     suspend fun addAdmin(targetEmail: String, currentEmail: String?): Result<Unit> {
         if (!com.example.data.model.AdminUser.isSuperAdmin(currentEmail)) {
-            return Result.failure(IllegalStateException("শুধুমাত্র সুপার অ্যাডমিন (jabedbsjb5.ss@gmail.com) নতুন অ্যাডমিন যোগ করতে পারেন।"))
+            return Result.failure(IllegalStateException("শুধুমাত্র সুপার অ্যাডমিন নতুন অ্যাডমিন যোগ করতে পারেন।"))
         }
         val cleanEmail = targetEmail.trim().lowercase()
         val docRef = db.collection("admins").document(cleanEmail)
@@ -286,7 +282,7 @@ class BloodAlertRepository(private val db: FirebaseFirestore) {
      */
     suspend fun removeAdmin(targetEmail: String, currentEmail: String?): Result<Unit> {
         if (!com.example.data.model.AdminUser.isSuperAdmin(currentEmail)) {
-            return Result.failure(IllegalStateException("শুধুমাত্র সুপার অ্যাডমিন (jabedbsjb5.ss@gmail.com) অন্য অ্যাডমিনদের রিমুভ করতে পারেন।"))
+            return Result.failure(IllegalStateException("শুধুমাত্র সুপার অ্যাডমিন অন্য অ্যাডমিনদের রিমুভ করতে পারেন।"))
         }
         if (com.example.data.model.AdminUser.isSuperAdmin(targetEmail)) {
             return Result.failure(IllegalStateException("সুপার অ্যাডমিনকে কখনোই মুছে ফেলা বা ক্ষমতাচ্যুত করা যাবে না!"))

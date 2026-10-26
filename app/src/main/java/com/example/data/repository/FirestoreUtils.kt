@@ -44,3 +44,20 @@ fun handleFirestoreError(exception: Exception, operationType: OperationType, pat
     Log.e("FirestoreError", "Firestore Error: $jsonString")
     return jsonString
 }
+
+/**
+ * Returns the unified FirebaseFirestore instance configured for this applet.
+ * Ensures Background Services, FCM, and UI repositories always query the exact same database.
+ */
+fun getAppFirestore(context: android.content.Context): com.google.firebase.firestore.FirebaseFirestore {
+    val dbId = try {
+        context.applicationContext.getString(com.example.R.string.firestore_database_id)
+    } catch (_: Exception) {
+        ""
+    }
+    return if (dbId.isNotBlank() && dbId != "(default)") {
+        com.google.firebase.firestore.FirebaseFirestore.getInstance(dbId)
+    } else {
+        com.google.firebase.firestore.FirebaseFirestore.getInstance()
+    }
+}
