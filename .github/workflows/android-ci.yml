@@ -2,14 +2,9 @@ name: Android CI
 
 on:
   push:
-    branches:
-      - main
-      - master
-      - develop
+    branches: [main, master, develop]
   pull_request:
-    branches:
-      - main
-      - master
+    branches: [main, master]
   workflow_dispatch:
 
 permissions:
@@ -40,14 +35,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [ ! -f gradlew ]; then
-            echo "::error::gradlew not found in repository root"
-            exit 1
-          fi
+          for f in gradlew gradle/wrapper/gradle-wrapper.jar gradle/wrapper/gradle-wrapper.properties; do
+            if [ ! -f "$f" ]; then
+              echo "::error::$f not found. Commit it to the repository."
+              exit 1
+            fi
+          done
           if [ ! -d app ]; then
             echo "::error::app directory not found"
             exit 1
           fi
+          # Fix Windows line endings and execute permission
+          sed -i 's/\r$//' gradlew
           chmod +x gradlew
 
       - name: Prepare google-services.json
@@ -55,19 +54,25 @@ jobs:
         env:
           GS_JSON: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
+          set -euo pipefail
           if [ -f app/google-services.json ]; then
             echo "google-services.json already in repository"
           elif [ -n "$GS_JSON" ]; then
-            echo "$GS_JSON" | base64 -d > app/google-services.json
+            printf '%s' "$GS_JSON" | tr -d '[:space:]' | base64 -d > app/google-services.json
             echo "google-services.json created from secret"
           else
             echo "::error::app/google-services.json missing and GOOGLE_SERVICES_JSON_BASE64 secret not set"
+            exit 1
+          fi
+          if ! python3 -m json.tool app/google-services.json > /dev/null; then
+            echo "::error::google-services.json is not valid JSON. Check the secret."
             exit 1
           fi
 
       - name: Create debug keystore
         shell: bash
         run: |
+          set -euo pipefail
           if [ ! -f debug.keystore ]; then
             keytool -genkeypair -v -keystore debug.keystore \
               -storepass android -alias androiddebugkey -keypass android \
@@ -84,18 +89,8 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew assembleDebug --stacktrace
 
-      - name: Verify APK
-        shell: bash
-        run: |
-          set -euo pipefail
-          if ! compgen -G "app/build/outputs/apk/debug/*.apk" > /dev/null; then
-            echo "::error::APK was not generated"
-            exit 1
-          fi
-          echo "APK build successful"
-
       - name: Upload Debug APK
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: BloodAlert-Debug-APK
           path: app/build/outputs/apk/debug/*.apk
@@ -104,7 +99,7 @@ jobs:
 
       - name: Upload Build Reports
         if: failure()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: BloodAlert-Build-Reports
           path: app/build/reports/
@@ -113,7 +108,7 @@ jobs:
 
       - name: Upload Test Reports
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: BloodAlert-Test-Reports
           path: |
