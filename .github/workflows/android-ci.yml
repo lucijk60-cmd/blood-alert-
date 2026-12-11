@@ -29,7 +29,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
 
       - name: Validate Android Project
         shell: bash
@@ -48,6 +47,13 @@ jobs:
           # Fix Windows line endings and execute permission
           sed -i 's/\r$//' gradlew
           chmod +x gradlew
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: Configure .env
+        shell: bash
+        run: echo "GEMINI_API_KEY=MY_GEMINI_API_KEY" > .env
 
       - name: Prepare google-services.json
         shell: bash
@@ -74,14 +80,12 @@ jobs:
         run: |
           set -euo pipefail
           if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v -keystore debug.keystore \
+            echo "::warning::debug.keystore not in repository. Using a temporary key (SHA-1 changes every run)."
+            keytool -genkeypair -keystore debug.keystore \
               -storepass android -alias androiddebugkey -keypass android \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
-
-      - name: Check Gradle
-        run: ./gradlew --version
 
       - name: Run Unit Tests
         run: ./gradlew testDebugUnitTest --stacktrace
@@ -97,22 +101,13 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Upload Build Reports
-        if: failure()
+      - name: Upload Reports
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v6
         with:
-          name: BloodAlert-Build-Reports
-          path: app/build/reports/
-          if-no-files-found: warn
-          retention-days: 7
-
-      - name: Upload Test Reports
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: BloodAlert-Test-Reports
+          name: BloodAlert-Reports
           path: |
-            app/build/reports/tests/testDebugUnitTest/
-            app/build/test-results/testDebugUnitTest/*.xml
+            app/build/reports/
+            app/build/test-results/
           if-no-files-found: warn
           retention-days: 7
