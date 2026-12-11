@@ -11,13 +11,14 @@ on:
         required: false
         default: 'ব্লাড ডোনার অ্যালার্ট নতুন সংস্করণ প্রকাশ।'
 
+permissions:
+  contents: write
+
 jobs:
   release:
     name: Build Signed Release APK & Bundle
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    permissions:
-      contents: write
 
     steps:
       - name: Checkout Source Code
@@ -29,81 +30,105 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Prepare Gradle Wrapper
+        shell: bash
+        run: |
+          set -euo pipefail
+          sed -i 's/\r$//' gradlew
+          chmod +x gradlew
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v5
 
       - name: Configure Production .env
+        shell: bash
         env:
           GEMINI_SECRET: ${{ secrets.GEMINI_API_KEY }}
         run: |
-          if [ -n "$GEMINI_SECRET" ]; then
-            echo "GEMINI_API_KEY=$GEMINI_SECRET" > .env
-          else
-            echo "GEMINI_API_KEY=MY_GEMINI_API_KEY" > .env
+          set -euo pipefail
+          if [ -z "$GEMINI_SECRET" ]; then
+            echo "::warning::GEMINI_API_KEY secret not set. Using a placeholder."
           fi
+          echo "GEMINI_API_KEY=${GEMINI_SECRET:-MY_GEMINI_API_KEY}" > .env
+
+      - name: Prepare google-services.json
+        shell: bash
+        env:
+          GS_JSON: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -f app/google-services.json ]; then
+            echo "google-services.json already in repository"
+          elif [ -n "$GS_JSON" ]; then
+            printf '%s' "$GS_JSON" | tr -d '[:space:]' | base64 -d > app/google-services.json
+          else
+            echo "::error::app/google-services.json missing and GOOGLE_SERVICES_JSON_BASE64 secret not set"
+            exit 1
+          fi
+          python3 -m json.tool app/google-services.json > /dev/null
 
       - name: Prepare Signing Keystore
+        shell: bash
         env:
           KS_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           KS_STORE_PASS: ${{ secrets.STORE_PASSWORD }}
           KS_KEY_PASS: ${{ secrets.KEY_PASSWORD }}
         run: |
-          KS="$GITHUB_WORKSPACE/my-upload-key.jks"
-          if [ -n "$KS_BASE64" ]; then
-            echo "$KS_BASE64" | base64 -d > "$KS"
-            echo "STORE_PASSWORD=$KS_STORE_PASS" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=$KS_KEY_PASS" >> "$GITHUB_ENV"
-          else
-            echo "No release keystore secret. Using temporary debug key."
-            if [ -f debug.keystore.base64 ]; then
-              base64 -d debug.keystore.base64 > "$KS"
-            else
-              keytool -genkeypair -keystore "$KS" \
-                -storepass android -alias upload -keypass android \
-                -keyalg RSA -keysize 2048 -validity 10000 \
-                -dname "CN=Android Release,O=AIStudio,C=BD"
-            fi
-            echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
+          set -euo pipefail
+          if [ -z "$KS_BASE64" ] || [ -z "$KS_STORE_PASS" ] || [ -z "$KS_KEY_PASS" ]; then
+            echo "::error::Set RELEASE_KEYSTORE_BASE64, STORE_PASSWORD and KEY_PASSWORD secrets."
+            exit 1
           fi
-          echo "KEYSTORE_PATH=$KS" >> "$GITHUB_ENV"
+          KS="$RUNNER_TEMP/my-upload-key.jks"
+          printf '%s' "$KS_BASE64" | tr -d '[:space:]' | base64 -d > "$KS"
+          {
+            echo "KEYSTORE_PATH=$KS"
+            echo "STORE_PASSWORD=$KS_STORE_PASS"
+            echo "KEY_PASSWORD=$KS_KEY_PASS"
+          } >> "$GITHUB_ENV"
 
-      - name: Make Gradle Wrapper Executable
-        run: chmod +x gradlew
+      - name: Run Unit Tests
+        run: ./gradlew testDebugUnitTest --stacktrace
 
       - name: Build Release APK & AAB Bundle
         run: ./gradlew assembleRelease bundleRelease --stacktrace
 
       - name: Generate Checksums
+        shell: bash
         run: |
+          set -euo pipefail
           mkdir -p release-artifacts
           cp app/build/outputs/apk/release/*.apk release-artifacts/
           cp app/build/outputs/bundle/release/*.aab release-artifacts/
           cd release-artifacts
-          sha256sum * > SHA256SUMS.txt
+          sha256sum -- *.apk *.aab > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Resolve Release Tag
         id: tag
+        shell: bash
         run: |
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             echo "name=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
           else
-            echo "name=v1.0.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+            echo "name=v1.0.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Upload Release Artifacts
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: BloodDonorAlert-Release-Package
           path: release-artifacts/*
+          if-no-files-found: error
           retention-days: 30
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: release-artifacts/*
+          fail_on_unmatched_files: true
           tag_name: ${{ steps.tag.outputs.name }}
+          target_commitish: ${{ github.sha }}
           name: ব্লাড ডোনার অ্যালার্ট ${{ steps.tag.outputs.name }}
           body: |
             ### ব্লাড ডোনার অ্যালার্ট (Blood Donor Alert) রিলিজ
@@ -115,5 +140,3 @@ jobs:
             - SHA256SUMS.txt (যাচাইকরণ)
           draft: false
           prerelease: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
